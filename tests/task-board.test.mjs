@@ -1,0 +1,12 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {people,seedBoard,makeTask,transition,visible,manages} from '../public/task-board.mjs';
+const [owner,mod,lead,a,b,external]=people;
+const initial=()=>seedBoard().tasks[0];
+test('student cannot create project task',()=>assert.throws(()=>makeTask({id:'x',project:seedBoard().projects[0],title:'Demo',ids:['b']},a)));
+test('leader only manages own direction',()=>{assert.equal(manages(lead,'УРА'),true);assert.equal(manages(lead,'Вече'),false)});
+test('external and unrelated participant cannot see task',()=>{assert.equal(visible(initial(),external),false);assert.equal(visible(seedBoard().tasks[1],a),false)});
+test('duplicate and external assignees rejected',()=>{for(const ids of [['a','a'],['external']])assert.throws(()=>makeTask({id:'x',project:seedBoard().projects[0],title:'Demo',ids},owner))});
+test('two equal assignees need independent submission',()=>{let t=transition(initial(),a,1,'accept');t=transition(t,a,2,'submit');assert.equal(t.state,'in_progress');t=transition(t,b,3,'accept');t=transition(t,b,4,'submit');assert.equal(t.state,'review');assert.throws(()=>transition(t,a,5,'approve'));t=transition(t,mod,5,'approve');assert.equal(t.state,'done');assert.equal(t.performers.every(p=>p.state==='done'),true)});
+test('decline requires reason, does not remove another performer',()=>{assert.throws(()=>transition(initial(),a,1,'decline',''));let t=transition(initial(),a,1,'decline','Other commitment');assert.equal(t.state,'in_progress');assert.equal(t.performers[0].reason,'Other commitment');t=transition(t,b,2,'accept');t=transition(t,b,3,'submit');assert.equal(t.state,'review')});
+test('all declines close task',()=>{let t=transition(initial(),a,1,'decline','A');t=transition(t,b,2,'decline','B');assert.equal(t.state,'declined')});
+test('stale version and skipped state rejected',()=>{assert.throws(()=>transition(initial(),a,0,'accept'));assert.throws(()=>transition(initial(),a,1,'submit'))});
+test('return for revision and owner review',()=>{let t=initial();for(const [actor,action] of [[a,'accept'],[a,'submit'],[b,'accept'],[b,'submit']])t=transition(t,actor,t.version,action);assert.throws(()=>transition(t,owner,t.version,'return'));t=transition(t,owner,t.version,'return','Revise');assert.equal(t.state,'in_progress');assert.equal(t.performers.every(p=>p.state==='in_progress'),true)});
