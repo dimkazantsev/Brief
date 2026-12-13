@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.vercel/
+*.dump
+*.backup
+*.pem
+*.key
