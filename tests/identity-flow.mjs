@@ -57,17 +57,36 @@ async function availablePort() {
 
 async function start(binary, env, port, path) {
   const service = spawn(join(dir, binary), [], {
-    cwd: dir, env: {PATH: process.env.PATH, ...env}, stdio: 'ignore',
+    cwd: dir, env: {PATH: process.env.PATH, ...env}, stdio: ['ignore', 'pipe', 'pipe'],
   });
   running.push(service);
-  let failed = false;
+  // Match known failure classes in memory. Never print raw provider output.
+  let startup = '', failed = false;
+  function collect(chunk) { startup = (startup + chunk).slice(-4096); }
+  service.stdout.on('data', collect);
+  service.stderr.on('data', collect);
   service.on('error', () => { failed = true; });
+  function diagnostic() {
+    const categories = ['permission denied', 'does not exist', 'connection refused', 'failed to connect',
+      'required key', 'missing required', 'API_EXTERNAL_URL', 'DATABASE_URL', 'migrat', 'configuration',
+      'auth.users', 'postgres', 'jwt', 'SMTP', 'GOTRUE', 'fatal', 'address already in use', 'panic'];
+    return categories.filter(word => startup.toLowerCase().includes(word.toLowerCase())).join(',') +
+      ' ' + (startup.match(/SQLSTATE [0-9A-Z]{5}/)?.[0] ?? '') +
+      ' ' + (startup.match(/(?:GOTRUE|DB)_[A-Z_]{3,48}/)?.[0] ?? '');
+  }
   for (let i = 0; i < 120; i++) {
-    check(!failed && service.exitCode === null, binary + ' did not start');
+    check(!failed && service.exitCode === null, binary + ' did not start (' + service.exitCode + '): ' + diagnostic());
     try {
       const response = await fetch('http://' + host + ':' + port + path, {signal: AbortSignal.timeout(1000)});
       await response.body?.cancel();
-      if (response.status < 500) return;
+      if (response.status < 500) {
+        service.stdout.off('data', collect);
+        service.stderr.off('data', collect);
+        service.stdout.resume();
+        service.stderr.resume();
+        startup = '';
+        return;
+      }
     } catch { /* Wait for migrations and the loopback listener. */ }
     await delay(250);
   }
@@ -210,7 +229,9 @@ async function run() {
     "current_setting('server_version_num')::int/10000 = 17 and to_regnamespace('auth') is null " +
     "and to_regnamespace('brief') is null and to_regrole('authenticated') is null;", 'preflight') === 't',
     'Only an empty PostgreSQL 17 test cluster is supported');
-  sql("create role authenticated nologin; " +
+  // Auth migration 20240612123726 grants read access to a role named postgres.
+  // This cluster's bootstrap user is brief_ci, so create the grantee without login.
+  sql("create role postgres nologin; create role authenticated nologin; " +
       "create role auth_qa login password '" + authPassword + "'; " +
       "create schema auth authorization auth_qa; " +
       "alter role auth_qa set search_path = auth, public; " +
