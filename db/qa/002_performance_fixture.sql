@@ -1,9 +1,9 @@
--- Synthetic benchmark, after 004 on isolated QA only. Never run on production.
+-- Synthetic benchmark, after 005 on isolated QA only. Never run on production.
 \if :{?brief_in_transaction}
 \else
 BEGIN;
 \endif
-INSERT INTO auth.users(id) SELECT ('60000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid FROM generate_series(1,100) i;
+INSERT INTO auth.users(id,email,email_confirmed_at) SELECT ('60000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid, 'perf-'||i||'@example.invalid', now() FROM generate_series(1,100) i;
 INSERT INTO brief.organizations(id,name) VALUES ('10000000-0000-0000-0000-000000000003','QA performance synthetic');
 INSERT INTO brief.members(org_id,user_id,state,display_name) SELECT '10000000-0000-0000-0000-000000000003',('60000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid,'active','QA simulated '||i FROM generate_series(1,100) i;
 INSERT INTO brief.directions(org_id,id,name) VALUES ('10000000-0000-0000-0000-000000000003','40000000-0000-0000-0000-000000000001','QA direction');

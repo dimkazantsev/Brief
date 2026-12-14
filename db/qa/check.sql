@@ -21,6 +21,8 @@ end $$;
 \ir 005_registration_test.sql
 \ir ../004_projects_tasks.sql
 \ir 007_tasks_test.sql
+\ir ../005_verified_access.sql
+\ir 008_identity_test.sql
 
 -- Check the final schema as well as the per-migration tests.
 do $$
@@ -40,7 +42,7 @@ begin
     execute format('select exists (select from brief.%I)', tbl.tablename) into dirty;
     if dirty then raise exception 'Fixtures left in %', tbl.tablename; end if;
   end loop;
-  if n <> 24 then raise exception 'Unexpected table count % after 004', n; end if;
+  if n <> 24 then raise exception 'Unexpected table count % after 005', n; end if;
   if exists (
     select from pg_proc p where p.pronamespace = 'brief'::regnamespace and p.prosecdef
     and (('search_path=""' = any(p.proconfig)) is distinct from true
