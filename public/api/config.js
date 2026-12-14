@@ -1,7 +1,7 @@
 export const QA_CONFIG = Object.freeze({
   registrationEnabled: false,
   environment: 'qa',
-  release: '0.5.1',
+  release: '0.6.0',
 });
 
 export default function handler(req, res) {
