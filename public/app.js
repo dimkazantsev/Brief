@@ -47,6 +47,8 @@ function arrangeNavigation() {
 mobile.addEventListener('change', arrangeNavigation);
 arrangeNavigation();
 
+function projectProgress(tasks){const p=tasks.length?Math.round(tasks.filter(t=>t.status==='Выполнена').length/tasks.length*100):0;const progress=el('progress');progress.max=100;progress.value=p;progress.setAttribute('aria-label','Выполнено '+p+' процентов');return add(el('div',undefined,'project-progress'),progress,el('span',p+'%'));}
+
 function home() {
   const open = db.tasks.filter(t => t.status !== 'Выполнена' && t.status !== 'Отказ');
   const unread = db.announcements.filter(a => !a.read);
@@ -54,7 +56,7 @@ function home() {
   const copy = add(el('div'), el('h1', 'Мой БРИФ'),
     el('p', 'Проекты, встречи и поручения университета.'),
     button('К задачам', () => go('Задачи'), 'primary'));
-  hero.append(copy, document.querySelector('#cover').content.cloneNode(true));
+  hero.append(copy);
 
   const taskList = card('Мои задачи');
   for (const task of open.slice(0, 3)) {
@@ -95,15 +97,15 @@ function render(){
     if (selected) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   }
-  app.replaceChildren();
+  app.replaceChildren();app.classList.remove('chat-panel');
   document.querySelector('#crumb').textContent = 'БРИФ / ' + tab;
   const network = document.querySelector('#network');
   network.textContent = navigator.onLine ? 'В сети' : 'Офлайн';
   network.classList.toggle('offline', !navigator.onLine);
   if (tab === 'Главная') home();
 if(tab==='Задачи'){head('Задачи','Демонстрация жизненного цикла поручений');let title=input('Название задачи'),d=select(directions);app.append(form([title,d],'Добавить',(title,d)=>{if(!title)return;db.tasks.push({id:id(),title,direction:d,status:'Назначена'});save()}));for(const t of db.tasks){app.append(card(t.title,tag(t.direction+' · '+t.status),add(el('div',undefined,'form'),...(transitions[t.status]||[]).map(s=>button(s,()=>{let reason=s==='Отказ'?prompt('Причина отказа')||'':'';try{Object.assign(t,changeTask(t,s,reason));save()}catch(e){alert(e.message)}}))),...(t.reason?[hint(t.reason)]:[])));}}
-if(tab==='Чаты'){head('Чаты','Локальные демонстрационные сообщения, без отправки другим пользователям');let s=select(['Общий',...directions]);s.value=channel;s.onchange=()=>{channel=s.value;render()};app.append(s,card(channel,...db.messages.filter(m=>m.channel===channel).map(m=>line(m.text,el('span',m.time,'muted'))),form([input('Сообщение')],'Отправить',text=>{if(text){db.messages.push({channel,text,time:new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})});save()}})));}
-if(tab==='Проекты'){head('Направления','Равноправные рабочие пространства');let s=select(['Все',...directions]);s.value=dir;s.onchange=()=>{dir=s.value;render()};app.append(s,grid(...directions.filter(d=>dir==='Все'||d===dir).map(d=>card(d,tag('Рабочее пространство'),hint('Задач: '+db.tasks.filter(t=>t.direction===d).length),button('Чат',()=>{channel=d;go('Чаты')})))));}
+if(tab==='Чаты'){app.classList.add('chat-panel');head('Чаты','Локальные демонстрационные сообщения, без отправки другим пользователям');let s=select(['Общий',...directions]);s.value=channel;s.onchange=()=>{channel=s.value;render()};app.append(s,card(channel,...db.messages.filter(m=>m.channel===channel).map(m=>line(m.text,el('span',m.time,'muted'))),form([input('Сообщение')],'Отправить',text=>{if(text){db.messages.push({channel,text,time:new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})});save()}})));}
+if(tab==='Проекты'){head('Направления','Равноправные рабочие пространства');let s=select(['Все',...directions]);s.value=dir;s.onchange=()=>{dir=s.value;render()};app.append(s,grid(...directions.filter(d=>dir==='Все'||d===dir).map(d=>card(d,tag('Рабочее пространство'),hint('Задач: '+db.tasks.filter(t=>t.direction===d).length),projectProgress(db.tasks.filter(t=>t.direction===d)),button('Чат',()=>{channel=d;go('Чаты')})))));}
 if(tab==='Календарь'||tab==='Консультации'){head(tab,'События и консультации. Только демоданные.');let type=tab==='Консультации'?'consultation':'event';app.append(form([input('Название'),input('Дата','date')],'Добавить',(title,date)=>{db.events.push({id:id(),title,date,type});if(type==='consultation')db.announcements.push({id:id(),title:'Консультация: '+title+' '+date,read:false});save()}),card('Расписание',...db.events.filter(e=>type==='consultation'?e.type===type:true).map(e=>line(e.title,tag(e.date)))));}
 if(tab==='Школы'){head('Школы Алтайского края','Реестр пока не импортирован. Доступен тестовый сценарий записи.');app.append(form([input('Условное название школы'),input('Район')],'Добавить демозапись',(title,district)=>{db.schools.push({id:id(),title,district,joined:false});save()}),card('Реестр',...db.schools.map(s=>line(s.title+' · '+s.district,button(s.joined?'Отменить запись':'Записаться',()=>{s.joined=!s.joined;save()})))));}
 if(tab==='Документы'){head('Документы','Ссылки на внешние документы и локальные согласования. Google OAuth не подключен.');app.append(form([input('Название'),input('URL','url')],'Добавить ссылку',(title,url)=>{let u;try{u=new URL(url)}catch{return}if(u.protocol!=='https:')return alert('Требуется HTTPS');db.docs.push({id:id(),title,url,status:'Черновик'});save()}),card('Документы',...db.docs.map(d=>{let a=el('a','Открыть');a.href=d.url;a.target='_blank';a.rel='noopener noreferrer';return line(d.title,a,tag(d.status),button(d.status==='Черновик'?'На согласование':'Одобрить',()=>{d.status=d.status==='Черновик'?'На согласовании':'Одобрено';save()}))})));}

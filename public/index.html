@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#635beb">
+  <meta name="theme-color" content="#7421db">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="style.css">
   <link rel="icon" href="icon.svg">
-  <title>БРИФ QA 0.5.1</title>
+  <title>БРИФ QA 0.6.0</title>
 </head>
 <body class="workspace">
   <aside>
@@ -29,35 +29,9 @@
       <a href="access.html">Роли</a>
       <button id="reset" title="Сбросить демоданные">Сброс</button>
     </header>
-    <div class="qa-note"><strong>QA 0.5.1</strong> Регистрация отключена. Используйте только вымышленные данные.</div>
+    <div class="qa-note"><strong>QA 0.6.0</strong> Регистрация отключена. Используйте только вымышленные данные.</div>
     <section id="app" aria-live="polite"></section>
   </main>
-  <template id="cover">
-    <svg viewBox="0 0 450 250" fill="none" aria-hidden="true" focusable="false">
-      <defs>
-        <pattern id="dots" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#bcbaff" opacity=".36"/></pattern>
-        <linearGradient id="spine" x1="0" x2="1" y1="0" y2="1">
-          <stop stop-color="#f8f6ff"/><stop offset="1" stop-color="#afa6ff"/>
-        </linearGradient>
-      </defs>
-      <path d="M0 0H450V250H0z" fill="url(#dots)"/>
-      <g transform="translate(22,4) rotate(-12,210,120)">
-        <path d="M70 132 223 73l157 72-153 68z" fill="#6a60f5"/>
-        <path d="m70 132 157 69 153-56v13l-153 67-157-80z" fill="#5147c6"/>
-        <path d="m71 108 153-60 157 72-153 69z" fill="#a69cff"/>
-        <path d="m71 108 157 68 153-56v12l-153 68-157-80z" fill="#8076ed"/>
-        <path d="M70 84 225 24l157 71-154 69z" fill="url(#spine)"/>
-        <path d="m70 84 158 69 154-58v12l-154 68-158-79z" fill="#b0a7fe"/>
-        <path d="M70 84 224 25l79 35-151 60z" fill="#f3f1ff"/>
-        <path d="m151 119 152-59 79 35-154 60z" fill="#dfdaff"/>
-        <path d="m151 119 152-59" stroke="#9589ed" stroke-width="2"/>
-        <path d="m118 81 91-35m-75 43 63-24m-47 32 86-33" stroke="#9d91ff" stroke-width="5" stroke-linecap="round"/>
-        <path d="m229 118 50-20 30 14-50 20z" fill="#5b50d7"/>
-        <path d="m300 78 35-13 67 31-23 3-10 12z" fill="#c6ff7c"/>
-      </g>
-      <path d="M74 30v34M57 47h34m298 123v25m-13-12h26" stroke="#c6ff7c" stroke-width="5" stroke-linecap="round"/>
-    </svg>
-  </template>
   <script type="module" src="app.js"></script>
 </body>
 </html>
