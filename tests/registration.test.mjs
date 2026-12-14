@@ -1,0 +1,21 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createRuntime} from '../server/runtime.mjs';
+import {createAccessHandler} from '../server/access.mjs';
+import {inviteLink,qrSvg} from '../server/invite-qr.mjs';
+import {can,applyDemo,validInvite} from '../public/registration.mjs';
+const origin='https://brief.example.invalid',provider='https://auth.example.invalid',uid='71000000-0000-0000-0000-000000000001',org='11000000-0000-0000-0000-000000000004',token='a'.repeat(64),headers={origin,'content-type':'application/json',cookie:'__Host-brief_access=qa-session'};
+const post=(path,b={})=>({method:'POST',path,body:b,headers});
+function adapter(){const calls=[];return {calls,handle:createAccessHandler({supabaseUrl:provider,publicKey:'test-public',origin,organizationId:org,fetcher:async(url,opt)=>{calls.push({path:url.pathname,body:opt.body?JSON.parse(opt.body):null});return new Response(JSON.stringify(url.pathname.endsWith('/user')?{id:uid,email:'qa@example.invalid',email_confirmed_at:'2026-01-01'}:url.pathname.endsWith('/issue_invite')?token:[]),{status:200})}})}}
+test('QA runtime cannot forward credentials',async()=>{let touched=false;const h=createRuntime({},()=>{touched=true;throw Error('network')});assert.equal((await h({method:'GET',path:'/api/config'})).body.registrationEnabled,false);assert.equal((await h(post('/api/auth/signup',{email:'fake@example.invalid',password:'fake-password-123'}))).status,503);assert.equal(touched,false)});
+test('QA host cannot enable real registration',()=>assert.throws(()=>createRuntime({BRIEF_DEPLOYMENT:'production',BRIEF_REGISTRATION_ENABLED:'true',BRIEF_ORG_ID:org,BRIEF_ORIGIN:'https://brief-qa.vercel.app',BRIEF_AUTH_URL:provider,BRIEF_AUTH_PUBLIC_KEY:'key'}),/QA host/));
+test('member directory keyset pagination',async()=>{const {handle,calls}=adapter();const r=await handle(post('/api/access/members',{orgId:org,after:uid,state:'pending',pageSize:20}));assert.equal(r.status,200);assert.deepEqual(calls.at(-1).body,{o:org,wanted:'pending',after_user:uid,page_size:20})});
+test('reject excessive page size and wrong organization',async()=>{const {handle,calls}=adapter();assert.equal((await handle(post('/api/access/members',{orgId:org,pageSize:1000}))).status,400);assert.equal((await handle(post('/api/access/members',{orgId:uid}))).status,403);assert.equal(calls.filter(x=>x.path.includes('/rpc/')).length,0)});
+test('invite response uses local QR and fragment token',async()=>{const {handle}=adapter();const r=await handle(post('/api/access/invite',{orgId:org,role:'student'}));assert.equal(r.status,200);assert.equal(r.body.link,origin+'/registration.html#invite='+token);assert.ok(r.body.qr.startsWith('<svg'));assert.equal(r.body.qr.includes(token),false);assert.equal(r.headers['Cache-Control'],'no-store')});
+test('revoke uses whitelisted route',async()=>{const {handle,calls}=adapter();assert.equal((await handle(post('/api/access/revoke-invite',{orgId:org,inviteId:uid}))).status,200);assert.deepEqual(calls.at(-1).body,{o:org,i:uid})});
+test('bad token rejected',()=>{assert.equal(validInvite('#invite=wrong'),null);assert.throws(()=>inviteLink(origin,'bad'));assert.throws(()=>qrSvg('☃'))});
+test('fragment parser returns exact valid token',()=>assert.equal(validInvite('#invite='+token),token));
+test('student cannot approve or elevate',()=>{const m=[{id:'a',role:'student',state:'pending'}];assert.deepEqual(applyDemo(m,'student','a','approve'),m);assert.deepEqual(applyDemo(m,'moderator','a','moderator'),m);assert.equal(can('owner','arbitrary'),false)});
+test('owner replaces leader in same direction',()=>{const m=[{id:'a',role:'leader',state:'active',direction:'УРА'},{id:'b',role:'student',state:'active'}];const r=applyDemo(m,'owner','b','leader','УРА');assert.equal(r[0].role,'student');assert.equal(r[1].role,'leader');assert.equal(m[0].role,'leader')});
+test('external cannot invite',()=>assert.equal(can('external','invite'),false));
+test('graduation removes role and cannot be reversed in demo',()=>{const m=[{id:'a',role:'leader',state:'active'}];const r=applyDemo(m,'owner','a','graduate');assert.equal(r[0].state,'graduated');assert.equal(r[0].role,'student');assert.deepEqual(applyDemo(r,'owner','a','approve'),r)});

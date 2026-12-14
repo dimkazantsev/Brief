@@ -2,8 +2,88 @@ import {directions,transitions,changeTask,points,seed} from './model.mjs';
 const tabs=['Главная','Задачи','Чаты','Проекты','Календарь','Школы','Документы','Объявления','Консультации','Сообщество','Аналитика','Управление'];
 const key='brief-demo-v1';let db;try{db=JSON.parse(localStorage.getItem(key))||seed()}catch{db=seed()}let tab='Главная',dir='Все',channel='Общий';
 const app=document.querySelector('#app'),nav=document.querySelector('#nav');const el=(tag,txt,cls)=>{let x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;if(cls)x.className=cls;return x};const add=(parent,...children)=>{parent.append(...children);return parent};const button=(txt,fn,cls)=>{let b=el('button',txt,cls);b.type='button';b.onclick=fn;return b};const input=(placeholder,type='text')=>{let i=el('input');i.placeholder=placeholder;i.type=type;i.required=true;return i};const select=values=>{let s=el('select');for(const v of values){let o=el('option',v);o.value=v;s.append(o)}return s};const save=()=>{localStorage.setItem(key,JSON.stringify(db));render()};const id=()=>crypto.randomUUID();const card=(title,...nodes)=>add(el('div',undefined,'card'),el('h2',title),...nodes);const line=(title,...nodes)=>add(el('div',undefined,'line'),el('strong',title),...nodes);const tag=t=>el('span',t,'tag');const grid=(...nodes)=>add(el('div',undefined,'grid'),...nodes);const hint=t=>el('p',t);const form=(fields,label,fn)=>{let f=el('form',undefined,'form');f.append(...fields);let b=el('button',label,'primary');b.type='submit';f.append(b);f.onsubmit=e=>{e.preventDefault();fn(...fields.map(x=>x.value.trim()))};return f};const head=(title,desc)=>add(app,el('h1',title),hint(desc));const metric=(title,n)=>card(title,el('div',String(n),'number'));function go(t){tab=t;render()}
-function render(){nav.replaceChildren(...tabs.map(t=>button(t,()=>go(t),t===tab?'active':'')));app.replaceChildren();document.querySelector('#crumb').textContent='БРИФ / '+tab;document.querySelector('#network').textContent=navigator.onLine?'В сети':'Офлайн';app.append(el('div','QA 0.5. Локальные демоданные. Регистрация и управление доступны в тестовом разделе. Настоящие учетные записи не подключены. Не вводите реальные персональные данные.','warning'));
-if(tab==='Главная'){let hero=el('div',undefined,'hero');add(hero,el('h1','Твоя среда. Твои проекты.'),el('p','Все задачи, люди и события университета в одном месте.'),button('К задачам',()=>go('Задачи'),'primary'));app.append(hero,grid(metric('Активные задачи',db.tasks.filter(x=>x.status!=='Выполнена').length),metric('Направления',5),metric('Баллы демо',points(db.tasks)),metric('Новые объявления',db.announcements.filter(a=>!a.read).length)),card('Мои направления',...directions.map(d=>line(d,button('Открыть',()=>{dir=d;go('Проекты')})))));}
+
+// Each section keeps the same name and native button behaviour with or without icons.
+const symbols = [
+  'M3 10 12 3l9 7v11h-7v-7h-4v7H3z',
+  'M4 4h16v16H4z M8 12l3 3 6-7',
+  'M4 4h16v13H9l-5 4z M8 9h8m-8 4h5',
+  'M3 5h7l2 3h9v12H3z',
+  'M3 6h18v15H3z M7 3v6m10-6v6M3 11h18',
+  'M2 9l10-5 10 5-10 5z M6 12v5l6 3 6-3v-5m4-3v8',
+  'M5 3h9l5 5v13H5z M14 3v6h5M9 13h6m-6 4h4',
+  'M3 10h5l11-6v16L8 14H3z M7 15l2 6h3l-2-5',
+  'M3 12a9 9 0 1 1 18 0 9 9 0 1 1-18 0 M12 7v5l4 2',
+  'M4 20v-1a6 6 0 0 1 12 0v1M6 7a4 4 0 1 1 8 0 4 4 0 1 1-8 0M18 5a4 4 0 0 1 0 7m0 2q4 1 4 6',
+  'M4 4v16h17 M8 16v-4m5 4V6m5 10V9',
+  'M3 7h3m5 0h10M3 17h10m5 0h3M6 5h5v4H6z M13 15h5v4h-5z'
+];
+
+function navButton(name, index) {
+  const item = button(name, () => go(name));
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', symbols[index]);
+  svg.append(path);
+  item.prepend(svg);
+  return item;
+}
+
+nav.replaceChildren(...tabs.map(navButton));
+function home() {
+  const open = db.tasks.filter(t => t.status !== 'Выполнена' && t.status !== 'Отказ');
+  const unread = db.announcements.filter(a => !a.read);
+  const hero = el('div', undefined, 'hero');
+  const copy = add(el('div'), el('h1', 'Мой БРИФ'),
+    el('p', 'Проекты, встречи и поручения университета.'),
+    button('К задачам', () => go('Задачи'), 'primary'));
+  hero.append(copy, document.querySelector('#cover').content.cloneNode(true));
+
+  const taskList = card('Мои задачи');
+  for (const task of open.slice(0, 3)) {
+    const row = button('', () => go('Задачи'), 'overview-row');
+    row.append(add(el('span'), el('strong', task.title), el('small', task.direction)), tag(task.status));
+    taskList.append(row);
+  }
+  if (!open.length) taskList.append(hint('Все поручения закрыты.'));
+  taskList.append(button('Все задачи →', () => go('Задачи'), 'text-action'));
+
+  const schedule = card('События и объявления');
+  const today = new Date().toLocaleDateString('sv-SE');
+  const event = db.events.reduce((next, entry) =>
+    entry.date >= today && (!next || entry.date < next.date) ? entry : next, null);
+  function shortcut(label, title, section) {
+    const row = button('', () => go(section), 'overview-row');
+    row.append(add(el('span'), el('small', label), el('strong', title)), el('span', '→'));
+    schedule.append(row);
+  }
+  if (event) shortcut(event.date.split('-').reverse().join('.'), event.title, 'Календарь');
+  else schedule.append(hint('Предстоящих событий нет.'));
+  if (unread.length) shortcut('Объявления', unread.at(-1).title, 'Объявления');
+  else schedule.append(hint('Новых объявлений нет.'));
+
+  const groups = add(el('div', undefined, 'directions'), ...directions.map(name =>
+    button(name, () => { dir = name; go('Проекты'); })));
+  app.append(hero, grid(metric('Активные задачи', open.length), metric('Направления', directions.length),
+    metric('Баллы демо', points(db.tasks)), metric('Новые объявления', unread.length)),
+    add(el('div', undefined, 'overview'), taskList, schedule), card('Мои направления', groups));
+}
+
+function render(){
+  for (const [index, item] of [...nav.children].entries()) {
+    const selected = tabs[index] === tab;
+    item.classList.toggle('active', selected);
+    if (selected) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+  app.replaceChildren();
+  document.querySelector('#crumb').textContent = 'БРИФ / ' + tab;
+  const network = document.querySelector('#network');
+  network.textContent = navigator.onLine ? 'В сети' : 'Офлайн';
+  network.classList.toggle('offline', !navigator.onLine);
+  if (tab === 'Главная') home();
 if(tab==='Задачи'){head('Задачи','Демонстрация жизненного цикла поручений');let title=input('Название задачи'),d=select(directions);app.append(form([title,d],'Добавить',(title,d)=>{if(!title)return;db.tasks.push({id:id(),title,direction:d,status:'Назначена'});save()}));for(const t of db.tasks){app.append(card(t.title,tag(t.direction+' · '+t.status),add(el('div',undefined,'form'),...(transitions[t.status]||[]).map(s=>button(s,()=>{let reason=s==='Отказ'?prompt('Причина отказа')||'':'';try{Object.assign(t,changeTask(t,s,reason));save()}catch(e){alert(e.message)}}))),...(t.reason?[hint(t.reason)]:[])));}}
 if(tab==='Чаты'){head('Чаты','Локальные демонстрационные сообщения, без отправки другим пользователям');let s=select(['Общий',...directions]);s.value=channel;s.onchange=()=>{channel=s.value;render()};app.append(s,card(channel,...db.messages.filter(m=>m.channel===channel).map(m=>line(m.text,el('span',m.time,'muted'))),form([input('Сообщение')],'Отправить',text=>{if(text){db.messages.push({channel,text,time:new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})});save()}})));}
 if(tab==='Проекты'){head('Направления','Равноправные рабочие пространства');let s=select(['Все',...directions]);s.value=dir;s.onchange=()=>{dir=s.value;render()};app.append(s,grid(...directions.filter(d=>dir==='Все'||d===dir).map(d=>card(d,tag('Рабочее пространство'),hint('Задач: '+db.tasks.filter(t=>t.direction===d).length),button('Чат',()=>{channel=d;go('Чаты')})))));}

@@ -1,36 +1,33 @@
 # 08. Воспроизведение, QA, CI, релизы и эксплуатация
 
-## Быстрый старт из архива
+## Быстрый старт 0.5.1
 
-1. Распаковать ZIP, корень BRIEF_CODEX (в нем AGENTS.md и package.json). Node.js 22, Python 3, PostgreSQL 17 для локальной QA, опционально Chromium/Playwright для тестов.
-2. В GitHub clone сверить `git status`, `git log -5 --oneline`, `git remote -v`. Архив не содержит .git. В отдельной ветке добавить недостающие файлы и разрешить отличия без force push. Не копировать `docs/private/`, `docs/history/` в публичный GitHub.
-3. Выполнить `npm run check`, `npm test`. Node тесты не требуют внешнего API. Запуск UI: `python -m http.server 8080 --directory public`; браузер открыть localhost. Не вводить реальные данные. Для проверки API отдельно `PORT=8081 npm run start:api` (Windows PowerShell `$env:PORT='8081'; npm run start:api`). По умолчанию регистрация выключена. Static Python server не реализует serverless `/api/config`; в demo отсутствие ответа безопасно. Для полного E2E создать same-origin proxy/локальную тестовую конфигурацию.
-4. Опционально `python tests/browser_task_board_check.py`, `python tests/browser_registration_check.py`, `python tests/browser_access_check.py`. Скрипты ожидают `/usr/bin/chromium` и установленный playwright; адаптировать к OS. Они используют DOM/memory storage, а не опубликованный HTTP. Не заявлять E2E до отдельного сетевого теста.
+В чистой копии ветки на Node.js 22 запустите команды из [README](../../README.md). Пакет приложения не требует внешних зависимостей. Проверка QR сравнивает содержимое каталога с сохранёнными SHA-256. Серверный адаптер по умолчанию блокирует регистрацию.
 
 ## Чистая PostgreSQL QA
 
-Новый изолированный экземпляр/контейнер PostgreSQL 17 с пустой БД `brief_qa`, администратор локального PostgreSQL. Роль authenticated является кластерной; чистая БД в уже используемом кластере недостаточна. Убедиться в `current_database()`, отсутствии реальных таблиц и внешних связей. Только синтетика. Ниже порядок; `db/qa/000_test_auth.sql` категорически не применять к настоящему Supabase/production. `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, пароль через локальное защищенное окружение или `.pgpass`. Не печатать пароль. Проверить скрипты перед запуском. `ON_ERROR_STOP=1` обязателен.
+`npm run test:db` использует локальные `initdb`, `pg_ctl`, `createdb` и `psql` из PATH. Требуется PostgreSQL 17 и обычная учётная запись ОС. Скрипт игнорирует унаследованные параметры PG, создаёт кластер в отдельном временном каталоге с SCRAM на loopback и динамическом порту, после остановки удаляет только этот каталог. Пароль одноразовый. При неопределённом состоянии запуска скрипт оставляет каталог для проверки. Не подключайте к нему другие сервисы.
 
-```bash
-psql -X -v ON_ERROR_STOP=1 -c 'select current_database(), current_user;'
-psql -X -v ON_ERROR_STOP=1 -f db/qa/000_test_auth.sql
-psql -X -v ON_ERROR_STOP=1 -f db/001_foundation.sql
-psql -X -v ON_ERROR_STOP=1 -f db/qa/001_rls_test.sql
-psql -X -v ON_ERROR_STOP=1 -f db/002_access_control.sql
-psql -X -v ON_ERROR_STOP=1 -f db/qa/004_access_test.sql
-psql -X -v ON_ERROR_STOP=1 -f db/003_registration_management.sql
-psql -X -v ON_ERROR_STOP=1 -f db/qa/005_registration_test.sql
-psql -X -v ON_ERROR_STOP=1 -f db/004_projects_tasks.sql
-psql -X -v ON_ERROR_STOP=1 -f db/qa/007_tasks_test.sql
-```
+Единый порядок задан в [check.sql](../../db/qa/check.sql). Сначала проверяются версия, имя БД, роль и чистота схем. Затем выполняются тестовый auth 000, миграция 001 и тест 001, миграция 002 и тест 004, миграция 003 и тест 005, миграция 004 и тест 007. Далее проверяются RLS, отсутствие прямой записи, настройки привилегированных функций и откат данных. Выборка 002 и планы 003 выполняются внутри откатываемой транзакции. Отдельный запуск 002 сохраняет данные. Историческая служебная view 006 не входит в поставку.
 
-Сценарии выше должны откатывать fixtures. 002_performance_fixture.sql и 003_performance_read.sql предназначены для отдельного нагрузочного прогона и могут записать синтетический набор; не запускать на рабочей БД. 006_public_status.sql историческая служебная view для QA, не входит в обязательную цепочку; не разворачивать ее в production. 007_tasks_test.sql подготовлен для чистой QA в этом комплекте, но в текущем контейнере `psql` отсутствует; требуется фактический запуск. Миграция 004 была применена в Neon и 36 утверждений там прошли на существующих fixtures. Не считать вновь созданный fixture автоматически проверенным.
-
-Для production вместо 000 использовать настоящий auth.users и auth.uid поставщика; отдельное согласование схемы PostgREST, grants, SMTP и bootstrap owner. Применение миграций после резервной копии и проверки staging, только согласованным администратором. Не использовать тестовые UUID, роли, логины и записи. Следующие миграции 005+; сохранять историю.
+Не запускать скрипты из `db/qa` на рабочей или совместно используемой БД. Настоящие `auth.users` и `auth.uid()` предоставляет согласованный поставщик. Применённые миграции неизменяемы. Следующее изменение оформляется новой миграцией 005 с собственными тестами. Для рабочего контура нужны проверка восстановления из резервной копии, приёмка на staging, разрешение администратора и независимое управление правами.
 
 ## CI
 
-`.github/workflows/check.yml` в архиве использует Node 22, PostgreSQL 17 service container, локальные CI credentials только для disposable DB. В комплекте добавлены шаги 004 и 007, CI не запущена на GitHub. После импорта добиться зеленой CI, добавить network E2E, security checks, pin actions, проверку зависимостей/лицензий и секретов. Не выполнять произвольный PR с доступом к production secrets. Деплой только из проверенной ветки/коммита. Не считать отсутствие CI ошибкой теста: фиксировать, что именно не запущено.
+[Check](../../.github/workflows/check.yml) запускается на push и pull request, использует Node 22 и отдельный сервис PostgreSQL 17. Роль и пароль в workflow действуют только для одноразового сервиса. В CI выполняется `psql -X -w -q -v ON_ERROR_STOP=1 -f db/qa/check.sql`. Права GitHub ограничены чтением содержимого. Браузерная приёмка выполняется отдельно.
+
+## HTTP и браузер
+
+В чистой виртуальной среде Python установите пакеты из `tests/requirements-browser.txt`. Укажите путь к установленному Chromium в `BRIEF_CHROMIUM` или установите его командой `python -m playwright install chromium`. Оставьте `BRIEF_QA_URL` пустым для автоматического локального запуска. Для проверки уже опубликованной версии разрешён только `https://brief-qa.vercel.app/`. Скрипты сверяют конфигурацию и CSP до работы с синтетическими данными. Запускайте Python с включёнными assertions.
+
+```sh
+python tests/browser_check.py
+python tests/browser_access_check.py
+python tests/browser_registration_check.py
+python tests/browser_task_board_check.py
+```
+
+Эти проверки не подтверждают настоящий вход или многопользовательскую синхронизацию. Результаты снимков в `test-results/` исключены из Git.
 
 ## Матрица приемки
 

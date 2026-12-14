@@ -1,0 +1,43 @@
+name: Check
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: brief_h01
+          POSTGRES_PASSWORD: local_ci_only
+          POSTGRES_DB: brief_qa
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd 'pg_isready -U brief_h01 -d brief_qa'
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --offline --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - name: Fresh PostgreSQL 17 migrations, RLS, RPC and synthetic fixtures
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: brief_h01
+          PGPASSWORD: local_ci_only
+          PGDATABASE: brief_qa
+        run: psql -X -w -q -v ON_ERROR_STOP=1 -f db/qa/check.sql

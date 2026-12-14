@@ -7,3 +7,16 @@ node_modules/
 *.backup
 *.pem
 *.key
+*.log
+backups/
+*.pgpass
+docs/private/
+docs/history/
+SHA256SUMS.txt
+GATES.md
+.unlazy/
+.unlazy-hook-state.json
+.venv/
+__pycache__/
+test-results/
+.taste-skill/

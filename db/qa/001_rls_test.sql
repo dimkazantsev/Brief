@@ -1,0 +1,48 @@
+-- Run only against an empty disposable QA database after 001_foundation.sql.
+\set ON_ERROR_STOP on
+BEGIN;
+INSERT INTO auth.users(id) SELECT ('20000000-0000-0000-0000-00000000000'||i)::uuid FROM generate_series(1,5) i;
+INSERT INTO brief.organizations(id,name) VALUES ('10000000-0000-0000-0000-000000000001','QA Org A'),('10000000-0000-0000-0000-000000000002','QA Org B');
+INSERT INTO brief.members(org_id,user_id,role,state,display_name) VALUES
+('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','student','active','QA student A'),
+('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000002','student','active','QA student B'),
+('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000003','moderator','active','QA moderator'),
+('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000004','student','suspended','QA suspended'),
+('10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000005','student','active','QA external org');
+INSERT INTO brief.channels(org_id,id,kind,name) VALUES
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','direct','QA private'),
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','group','QA group'),
+('10000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000003','group','QA foreign');
+INSERT INTO brief.channel_members VALUES
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001'),
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000002'),
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001'),
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000004'),
+('10000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000005');
+INSERT INTO brief.messages(org_id,channel_id,author_id,kind,body) VALUES
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','text','QA private text'),
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','text','QA group text'),
+('10000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000005','text','QA foreign text');
+INSERT INTO brief.messages(org_id,channel_id,author_id,kind,voice_key,created_at,expires_at) VALUES
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','voice','qa-expired',now()-interval '2 hours',now()-interval '1 hour'),
+('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','voice','qa-active',now(),now()+interval '30 minutes');
+-- Assertions execute with authenticated rights.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000001',true);
+DO $$BEGIN IF ((SELECT count(*)=2 FROM brief.channels)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED student_sees_own_channels'; END IF; RAISE NOTICE 'PASS student_sees_own_channels'; END$$;
+DO $$BEGIN IF ((SELECT count(*)=3 FROM brief.messages)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED student_sees_unexpired_messages'; END IF; RAISE NOTICE 'PASS student_sees_unexpired_messages'; END$$;
+DO $$BEGIN IF ((SELECT count(*)=0 FROM brief.organizations WHERE id='10000000-0000-0000-0000-000000000002')) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED foreign_org_hidden'; END IF; RAISE NOTICE 'PASS foreign_org_hidden'; END$$;
+DO $$BEGIN IF (not has_table_privilege(current_user,'brief.messages','INSERT')) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED no_direct_write'; END IF; RAISE NOTICE 'PASS no_direct_write'; END$$;
+DO $$BEGIN IF (not has_table_privilege(current_user,'brief.invites','SELECT')) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED invite_tokens_denied'; END IF; RAISE NOTICE 'PASS invite_tokens_denied'; END$$;
+SELECT set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000003',true);
+DO $$BEGIN IF ((SELECT count(*)=1 FROM brief.channels WHERE id='30000000-0000-0000-0000-000000000002')) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED moderator_sees_group'; END IF; RAISE NOTICE 'PASS moderator_sees_group'; END$$;
+DO $$BEGIN IF ((SELECT count(*)=0 FROM brief.messages WHERE channel_id='30000000-0000-0000-0000-000000000001')) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED moderator_private_denied'; END IF; RAISE NOTICE 'PASS moderator_private_denied'; END$$;
+SELECT set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000004',true);
+DO $$BEGIN IF ((SELECT count(*)=0 FROM brief.channels)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED suspended_channel_denied'; END IF; RAISE NOTICE 'PASS suspended_channel_denied'; END$$;
+DO $$BEGIN IF ((SELECT count(*)=0 FROM brief.messages)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED suspended_messages_denied'; END IF; RAISE NOTICE 'PASS suspended_messages_denied'; END$$;
+SELECT set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000005',true);
+DO $$BEGIN IF ((SELECT count(*)=1 FROM brief.messages)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED org_isolation'; END IF; RAISE NOTICE 'PASS org_isolation'; END$$;
+DO $$BEGIN IF ((SELECT count(*)=0 FROM brief.channels WHERE org_id='10000000-0000-0000-0000-000000000001')) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED foreign_channel_denied'; END IF; RAISE NOTICE 'PASS foreign_channel_denied'; END$$;
+SELECT set_config('request.jwt.claim.sub','',true);
+DO $$BEGIN IF ((SELECT count(*)=0 FROM brief.messages)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAILED missing_identity_denied'; END IF; RAISE NOTICE 'PASS missing_identity_denied'; END$$;
+ROLLBACK;

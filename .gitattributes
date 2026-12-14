@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Preserve the exact upstream QR sources and license bytes.
+server/vendor/qr/** -text -whitespace
