@@ -1,0 +1,117 @@
+// Linux CI only. Each WebDriver session has its own disposable Chrome profile.
+import {spawn} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+
+const pages = new Map([
+  ['/registration.html', 'text/html'],
+  ['/registration.mjs', 'text/javascript'],
+  ['/registration-live.mjs', 'text/javascript'],
+  ['/style.css', 'text/css'],
+  ['/registration.css', 'text/css'],
+]);
+const headers = JSON.parse(readFileSync('public/vercel.json')).headers[0].headers;
+
+export function localUI(listener, orgId) {
+  return (req, res) => {
+    if (req.method === 'GET' && req.url === '/api/config') {
+      res.writeHead(200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
+      res.end(JSON.stringify({organizationId: orgId, environment: 'synthetic-loopback', registrationEnabled: true}));
+      return;
+    }
+    if (req.url.startsWith('/api/')) return listener(req, res);
+    if (!pages.has(req.url)) return res.writeHead(404).end();
+    for (const {key, value} of headers) res.setHeader(key, value);
+    res.writeHead(200, {'Content-Type': pages.get(req.url) + '; charset=utf-8'});
+    res.end(readFileSync('public' + req.url));
+  };
+}
+
+export async function browsers({dir, origin, port, running, check}) {
+  const driver = spawn('chromedriver', ['--port=' + port, '--allowed-ips=127.0.0.1'], {
+    env: {PATH: process.env.PATH, HOME: join(dir, 'browser')},
+    stdio: 'ignore',
+  });
+  running.push(driver);
+  const local = 'http://127.0.0.1:' + port;
+  let ready = false;
+  for (let i = 0; i < 80; i++) {
+    try {
+      ready = (await fetch(local + '/status', {signal: AbortSignal.timeout(1000)})).ok;
+      if (ready) break;
+    } catch { /* Wait for the loopback driver. */ }
+    await delay(100);
+  }
+  check(ready, 'ChromeDriver did not start');
+  async function command(path, body, label, method = 'POST') {
+    const response = await fetch(local + path, {method, body: JSON.stringify(body),
+      headers: {'Content-Type': 'application/json'}, signal: AbortSignal.timeout(30000)});
+    const {value} = await response.json();
+    check(response.ok, 'Browser step failed: ' + label + ' HTTP ' + response.status);
+    return value;
+  }
+
+  async function session(width) {
+    const options = {args: ['--headless=new', '--disable-background-networking',
+      '--no-first-run', '--window-size=' + width + ',900']};
+    if (width < 700) options.mobileEmulation = {
+      deviceMetrics: {width, height: 844, pixelRatio: 1, mobile: true, touch: true},
+    };
+    const {sessionId} = await command('/session', {capabilities: {alwaysMatch: {
+      browserName: 'chrome', acceptInsecureCerts: false, 'goog:chromeOptions': options,
+    }}}, 'sandboxed Chrome session');
+    const base = '/session/' + sessionId;
+    const run = (path, body, label) => command(base + path, body, label);
+    await run('/timeouts', {implicit: 7000}, 'set timeouts');
+    async function element(xpath, label) {
+      const ref = await run('/element', {using: 'xpath', value: xpath}, label);
+      return '/element/' + Object.values(ref)[0];
+    }
+    async function button(label) {
+      await run(await element("//button[normalize-space(.)='" + label + "']", label) + '/click', {}, label);
+    }
+    async function fill(xpath, text) {
+      await run(await element(xpath, 'field') + '/value', {text}, 'input');
+    }
+    const see = label => element("//*[normalize-space(text())='" + label + "']", label);
+    return {
+      async login(credentials, fragment = '') {
+        await run('/url', {url: origin + '/registration.html' + fragment}, 'open registration');
+        await see('Вход');
+        const form = "//form[.//button[normalize-space(.)='Войти']]";
+        await fill(form + "//input[@type='email']", credentials.email);
+        await fill(form + "//input[@type='password']", credentials.password);
+        await button('Войти');
+        await see('Выйти');
+        const url = await command(base + '/url', undefined, 'check fragment', 'GET');
+        check(url === origin + '/registration.html', 'Invitation fragment must be cleared');
+      },
+      async apply() {
+        for (const [label, value] of [['ФИО','QA Student'], ['Курс','1'], ['Учебная группа','QA'], ['Телефон','00000']]) {
+          await fill("//label[span[.='" + label + "']]/input", value);
+        }
+        await button('Отправить на одобрение');
+        await see('Ожидает одобрения');
+      },
+      async approve() {
+        await button('Управление');
+        await button('Загрузить следующую страницу');
+        await see('QA Student');
+        await button('Одобрить');
+        await run('/alert/accept', {}, 'manual approval');
+        await see('Изменение принято сервером. Загрузите список снова.');
+      },
+      async reload(label) {
+        await run('/refresh', {}, 'restore session');
+        await see(label);
+      },
+      async logout() {
+        await button('Выйти');
+        await see('Вход');
+        await command(base, undefined, 'close profile', 'DELETE');
+      },
+    };
+  }
+  return {owner: await session(1440), student: await session(390)};
+}

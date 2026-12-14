@@ -24,8 +24,21 @@ download rest.tar.xz \
   https://github.com/PostgREST/postgrest/releases/download/v16.8/postgrest-v16.8-linux-static-x86-64.tar.xz \
   b71a3d14938c9539d04080d14ecfb21bf2ee010feb8f20261abd38eabcaf2fac
 echo "Verified Supabase Auth v2.199.0 and PostgREST v16.8"
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
-  -addext 'subjectAltName=IP:127.0.0.1' -keyout "$scratch/key.pem" -out "$scratch/cert.pem" 2>/dev/null
+# Trust a one-use certificate only in this test's throwaway browser HOME and Node process.
+nss="$scratch/browser/.local/share/pki/nssdb"
+mkdir -p "$nss"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=BRIEF temporary local test' \
+  -addext 'basicConstraints=critical,CA:TRUE' -keyout "$scratch/issuer.pem" -out "$scratch/ca.pem" 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
+  -keyout "$scratch/key.pem" -out "$scratch/request.csr" 2>/dev/null
+printf '%s\n' 'subjectAltName=IP:127.0.0.1' 'basicConstraints=CA:FALSE' 'extendedKeyUsage=serverAuth' > "$scratch/leaf.conf"
+openssl x509 -req -in "$scratch/request.csr" -CA "$scratch/ca.pem" -CAkey "$scratch/issuer.pem" \
+  -CAcreateserial -days 1 -extfile "$scratch/leaf.conf" -out "$scratch/cert.pem"
+rm -- "$scratch/issuer.pem"
+certutil -d "sql:$nss" -N --empty-password
+certutil -d "sql:$nss" -A -n brief-test -t 'C,,' -i "$scratch/ca.pem"
+mkdir -p "$scratch/browser/.pki"
+ln -s "$nss" "$scratch/browser/.pki/nssdb"
 
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 32)
@@ -37,4 +50,4 @@ for i in {1..60}; do
   if pg_isready -h 127.0.0.1 -p "${port##*:}" -U brief_ci -d brief_identity_qa -q; then break; fi
   sleep 1
 done
-NODE_EXTRA_CA_CERTS="$scratch/cert.pem" node tests/identity-flow.mjs "$scratch" "${port##*:}"
+NODE_EXTRA_CA_CERTS="$scratch/ca.pem" node tests/identity-flow.mjs "$scratch" "${port##*:}"

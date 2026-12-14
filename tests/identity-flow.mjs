@@ -8,6 +8,7 @@ import {createServer as httpsServer} from 'node:https';
 import {createServer} from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {browsers, localUI} from './identity-browser.mjs';
 import {createAccessHandler} from '../server/access.mjs';
 import {createApiServer} from '../server/http.mjs';
 
@@ -191,10 +192,10 @@ async function exercise(origin, provider) {
     await call('auth/login', credentials);
     const {id} = await call('auth/session');
     check(/^[0-9a-f-]{36}$/.test(id), 'Missing identity');
-    return id;
+    return {id, credentials};
   }
-  const ownerId = await enroll(owner, 'owner@example.invalid');
-  const studentId = await enroll(student, 'student@example.invalid');
+  const {id: ownerId, credentials: ownerLogin} = await enroll(owner, 'owner@example.invalid');
+  const {id: studentId, credentials: studentLogin} = await enroll(student, 'student@example.invalid');
   check(ownerId !== studentId, 'Sessions overlap');
   console.log('PASS two real Auth sessions with local SMTP confirmation and pre-confirmation denial');
   // Disposable bootstrap only. Both identities were issued and verified by Auth.
@@ -204,17 +205,25 @@ async function exercise(origin, provider) {
   const invitation = await owner('access/invite', {orgId, role: 'student'});
   const invite = new URLSearchParams(new URL(invitation.link).hash.slice(1)).get('invite');
   check(invite?.length === 64, 'Invalid invitation');
-  await student('access/register', {orgId, invite, name: 'QA Student', course: 1, group: 'QA', phone: '00000'});
+  const ui = await browsers({dir, origin, port: await availablePort(), running, check});
+  await ui.owner.login(ownerLogin);
+  await ui.student.login(studentLogin, '#invite=' + invite);
+  await ui.student.apply();
   const context = async () => (await student('access/context', {orgId})).result;
   check((await context()).state === 'pending', 'Pending expected');
   await student('access/members', {orgId}, 403);
   await student('access/invite', {orgId, role: 'student'}, 403);
-  await owner('access/approve', {orgId, userId: studentId});
+  await ui.owner.approve();
+  await ui.student.reload('Допущен');
   check((await context()).state === 'active', 'Active expected');
   await student('auth/refresh', {});
   check((await student('auth/session')).id === studentId, 'Refresh changed the identity');
   await owner('access/restrict', {orgId, userId: studentId, state: 'graduated'});
   check((await context()).state === 'graduated', 'Graduated expected');
+  await ui.student.reload('Выпускник');
+  await ui.student.logout();
+  await ui.owner.logout();
+  console.log('PASS isolated Chrome profiles at 390 and 1440, form, approval, status reload and logout');
   await student('access/invite', {orgId, role: 'student'}, 403);
   console.log('PASS actual PostgREST identity, invitation, pending, manual approval, refresh and graduation');
   for (const call of [owner, student]) {
@@ -243,7 +252,7 @@ async function run() {
   const authPort = await availablePort(), restPort = await availablePort();
   const provider = 'https://' + host + ':' + await listen(gateway(authPort, restPort));
   let handler;
-  const api = createApiServer(req => handler(req), listener => httpsServer(tls, listener));
+  const api = createApiServer(req => handler(req), listener => httpsServer(tls, localUI(listener, orgId)));
   const origin = 'https://' + host + ':' + await listen(api);
   // No production env switch. Test-only server, loopback and local SMTP only.
   await start('auth', {

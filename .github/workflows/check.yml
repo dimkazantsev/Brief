@@ -54,5 +54,12 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Prepare temporary Chrome profiles
+        run: |
+          chromedriver --version
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libnss3-tools
+          fi
       - name: Two synthetic sessions via real Auth, SMTP and PostgREST on loopback
         run: bash scripts/test-identity.sh
