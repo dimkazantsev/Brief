@@ -153,7 +153,8 @@ async function confirmEmail(provider) {
   const href = decoded.match(/href=["']([^"']*\/verify\?[^"']+)["']/i)?.[1];
   check(href, 'Missing confirmation link');
   const link = new URL(href.replaceAll('&amp;', '&'));
-  check(link.origin === provider && link.pathname === '/auth/v1/verify', 'Unexpected confirmation target');
+  check(link.origin === provider, 'Unexpected confirmation origin');
+  check(link.pathname === '/auth/v1/verify', 'Unexpected confirmation path');
   const response = await fetch(link, {redirect: 'manual', signal: AbortSignal.timeout(10000)});
   check([302, 303].includes(response.status) && !response.headers.get('location')?.includes('error='), 'Email confirmation failed');
 }
@@ -246,13 +247,13 @@ async function run() {
   const origin = 'https://' + host + ':' + await listen(api);
   // No production env switch. Test-only server, loopback and local SMTP only.
   await start('auth', {
-    GOTRUE_API_HOST: host, PORT: String(authPort), API_EXTERNAL_URL: provider + '/auth/v1',
+    GOTRUE_API_HOST: host, PORT: String(authPort), API_EXTERNAL_URL: provider,
     GOTRUE_SITE_URL: origin, GOTRUE_DB_DRIVER: 'postgres', DB_NAMESPACE: 'auth',
     DATABASE_URL: databaseUrl('auth_qa', authPassword),
     GOTRUE_JWT_SECRET: signingKey, GOTRUE_JWT_AUD: 'authenticated',
     GOTRUE_JWT_DEFAULT_GROUP_NAME: 'authenticated', GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true',
     GOTRUE_DISABLE_SIGNUP: 'false', GOTRUE_MAILER_AUTOCONFIRM: 'false',
-    GOTRUE_MAILER_URLPATHS_CONFIRMATION: '/verify',
+    GOTRUE_MAILER_URLPATHS_CONFIRMATION: '/auth/v1/verify',
     GOTRUE_SMTP_HOST: host, GOTRUE_SMTP_PORT: String(smtp),
     GOTRUE_SMTP_ADMIN_EMAIL: 'auth@example.invalid', GOTRUE_SMTP_SENDER_NAME: 'QA',
   }, authPort, '/health');
