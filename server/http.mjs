@@ -9,8 +9,8 @@ function reject(res, status) {
   res.end();
 }
 
-export function createApiServer(handler = createRuntime()) {
-  return createServer(async (req, res) => {
+export function createApiServer(handler = createRuntime(), listen = createServer) {
+  return listen(async (req, res) => {
     try {
       const path = new URL(req.url, 'http://localhost').pathname;
       let body;

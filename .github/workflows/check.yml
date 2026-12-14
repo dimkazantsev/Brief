@@ -42,3 +42,17 @@ jobs:
           PGPASSWORD: local_ci_only
           PGDATABASE: brief_qa
         run: psql -X -w -q -v ON_ERROR_STOP=1 -f db/qa/check.sql
+
+  identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Two synthetic sessions via real Auth, SMTP and PostgREST on loopback
+        run: bash scripts/test-identity.sh

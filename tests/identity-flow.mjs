@@ -1,0 +1,267 @@
+// Run only through scripts/test-identity.sh, never against a shared database.
+import {spawn, spawnSync} from 'node:child_process';
+import {randomBytes, randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
+import {request} from 'node:http';
+import {createServer as httpsServer} from 'node:https';
+import {createServer} from 'node:net';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createAccessHandler} from '../server/access.mjs';
+import {createApiServer} from '../server/http.mjs';
+
+const [dir, pgPort] = process.argv.slice(2);
+const host = '127.0.0.1';
+const database = 'brief_identity_qa';
+const password = () => randomBytes(32).toString('hex');
+const authPassword = password(), restPassword = password(), signingKey = password();
+const orgId = randomUUID();
+const running = [], listeners = [];
+const mail = [];
+const tls = {key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem'))};
+const databaseUrl = (user, secret) => 'postgresql://' + user + ':' + secret +
+  '@' + host + ':' + pgPort + '/' + database + '?sslmode=disable';
+const dbEnv = {
+  PATH: process.env.PATH, PGHOST: host, PGHOSTADDR: host, PGPORT: pgPort,
+  PGDATABASE: database, PGUSER: 'brief_ci', PGPASSWORD: process.env.POSTGRES_PASSWORD,
+  PGCONNECT_TIMEOUT: '5',
+};
+
+function check(value, label) {
+  if (!value) throw new Error(label);
+}
+
+function sql(input, label) {
+  const result = spawnSync('psql', ['-X', '-qAtw', '-v', 'ON_ERROR_STOP=1'], {
+    env: dbEnv, encoding: 'utf8', input, timeout: 30000,
+  });
+  // Never publish SQL, passwords, SMTP contents, identifiers or API response bodies.
+  check(result.status === 0, 'SQL failed: ' + label);
+  return result.stdout.trim();
+}
+
+async function listen(server) {
+  server.listen(0, host);
+  await once(server, 'listening');
+  listeners.push(server);
+  return server.address().port;
+}
+
+async function availablePort() {
+  const probe = createServer();
+  const port = await listen(probe);
+  await new Promise(resolve => probe.close(resolve));
+  return port;
+}
+
+async function start(binary, env, port, path) {
+  const service = spawn(join(dir, binary), [], {
+    cwd: dir, env: {PATH: process.env.PATH, ...env}, stdio: 'ignore',
+  });
+  running.push(service);
+  let failed = false;
+  service.on('error', () => { failed = true; });
+  for (let i = 0; i < 120; i++) {
+    check(!failed && service.exitCode === null, binary + ' did not start');
+    try {
+      const response = await fetch('http://' + host + ':' + port + path, {signal: AbortSignal.timeout(1000)});
+      await response.body?.cancel();
+      if (response.status < 500) return;
+    } catch { /* Wait for migrations and the loopback listener. */ }
+    await delay(250);
+  }
+  throw new Error(binary + ' readiness timeout');
+}
+
+// Memory-only SMTP recipient for synthetic addresses. No forwarding or delivery.
+function receiveMail(socket) {
+  let input = '', message = null;
+  socket.setTimeout(15000, () => socket.destroy());
+  socket.on('error', () => socket.destroy());
+  socket.write('220 localhost ESMTP\r\n');
+  socket.on('data', data => {
+    input += data.toString();
+    while (input.includes('\r\n')) {
+      const end = input.indexOf('\r\n');
+      const line = input.slice(0, end);
+      input = input.slice(end + 2);
+      if (message !== null) {
+        if (line !== '.') { message.push(line); continue; }
+        mail.push(message.join('\r\n'));
+        message = null;
+      } else if (line === 'DATA') {
+        message = [];
+        socket.write('354 Send message\r\n');
+        continue;
+      } else if (line === 'QUIT') {
+        socket.end('221 Closing\r\n');
+        return;
+      } else if (/^RCPT TO:/i.test(line) && !/@example\.invalid>/i.test(line)) {
+        socket.write('550 Test recipients only\r\n');
+        continue;
+      }
+      socket.write('250 localhost\r\n');
+    }
+  });
+}
+
+// Supabase-compatible gateway paths over an ephemeral, locally trusted TLS certificate.
+function gateway(authPort, restPort) {
+  return httpsServer(tls, (req, res) => {
+    const auth = req.url.startsWith('/auth/v1/');
+    if (!auth && !req.url.startsWith('/rest/v1/rpc/')) return res.writeHead(404).end();
+    const upstream = request({
+      host, port: auth ? authPort : restPort, path: req.url.slice(8),
+      method: req.method, headers: req.headers,
+    }, reply => {
+      res.writeHead(reply.statusCode, reply.headers);
+      reply.pipe(res);
+    });
+    upstream.on('error', () => res.writeHead(502).end());
+    req.pipe(upstream);
+  });
+}
+
+async function confirmEmail(provider) {
+  for (let i = 0; i < 60 && !mail.length; i++) await delay(100);
+  const raw = mail.shift();
+  check(raw, 'No confirmation received at local SMTP');
+  const body = raw.split(/\r\n\r\n/).slice(1).join('\r\n\r\n');
+  const decoded = /Content-Transfer-Encoding: base64/i.test(raw)
+    ? Buffer.from(body, 'base64').toString('utf8')
+    : body.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  const href = decoded.match(/href=["']([^"']*\/verify\?[^"']+)["']/i)?.[1];
+  check(href, 'Missing confirmation link');
+  const link = new URL(href.replaceAll('&amp;', '&'));
+  check(link.origin === provider && link.pathname === '/auth/v1/verify', 'Unexpected confirmation target');
+  const response = await fetch(link, {redirect: 'manual', signal: AbortSignal.timeout(10000)});
+  check([302, 303].includes(response.status) && !response.headers.get('location')?.includes('error='), 'Email confirmation failed');
+}
+
+function client(origin) {
+  const cookies = new Map();
+  return async (path, body, expected = 200) => {
+    const headers = {origin, 'content-type': 'application/json'};
+    headers.cookie = [...cookies].map(([key, value]) => key + '=' + value).join('; ');
+    const response = await fetch(origin + '/api/' + path, {
+      method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body),
+      redirect: 'error', signal: AbortSignal.timeout(15000),
+    });
+    check(response.status === expected, path + ' HTTP ' + response.status + ' expected ' + expected);
+    for (const cookie of response.headers.getSetCookie()) {
+      check(cookie.startsWith('__Host-') && cookie.includes('HttpOnly; Secure; SameSite=Strict'), 'Unsafe cookie');
+      const [key, value] = cookie.split(';')[0].split('=');
+      if (value) cookies.set(key, value);
+      else cookies.delete(key);
+    }
+    const result = await response.json();
+    check(!result.access_token && !result.refresh_token, 'Token in JSON');
+    return result;
+  };
+}
+
+async function exercise(origin, provider) {
+  const owner = client(origin), student = client(origin);
+  async function enroll(call, email) {
+    const credentials = {email, password: password()};
+    await call('auth/signup', credentials, 202);
+    await call('auth/login', credentials, 401);
+    await confirmEmail(provider);
+    await call('auth/login', credentials);
+    const {id} = await call('auth/session');
+    check(/^[0-9a-f-]{36}$/.test(id), 'Missing identity');
+    return id;
+  }
+  const ownerId = await enroll(owner, 'owner@example.invalid');
+  const studentId = await enroll(student, 'student@example.invalid');
+  check(ownerId !== studentId, 'Sessions overlap');
+  console.log('PASS two real Auth sessions with local SMTP confirmation and pre-confirmation denial');
+  // Disposable bootstrap only. Both identities were issued and verified by Auth.
+  sql("insert into brief.organizations (id,name) values ('" + orgId + "', 'Synthetic QA');" +
+      "insert into brief.platform_owner (user_id) values ('" + ownerId + "');", 'bootstrap');
+  check((await owner('access/context', {orgId})).result.role === 'owner', 'Owner role missing');
+  const invitation = await owner('access/invite', {orgId, role: 'student'});
+  const invite = new URLSearchParams(new URL(invitation.link).hash.slice(1)).get('invite');
+  check(invite?.length === 64, 'Invalid invitation');
+  await student('access/register', {orgId, invite, name: 'QA Student', course: 1, group: 'QA', phone: '00000'});
+  const context = async () => (await student('access/context', {orgId})).result;
+  check((await context()).state === 'pending', 'Pending expected');
+  await student('access/members', {orgId}, 403);
+  await student('access/invite', {orgId, role: 'student'}, 403);
+  await owner('access/approve', {orgId, userId: studentId});
+  check((await context()).state === 'active', 'Active expected');
+  await student('auth/refresh', {});
+  check((await student('auth/session')).id === studentId, 'Refresh changed the identity');
+  await owner('access/restrict', {orgId, userId: studentId, state: 'graduated'});
+  check((await context()).state === 'graduated', 'Graduated expected');
+  await student('access/invite', {orgId, role: 'student'}, 403);
+  console.log('PASS actual PostgREST identity, invitation, pending, manual approval, refresh and graduation');
+  for (const call of [owner, student]) {
+    check((await call('auth/logout', {})).providerRevocationConfirmed, 'Provider did not confirm logout');
+    await call('auth/session', undefined, 401);
+  }
+  console.log('PASS logout acknowledged by Auth and both session cookie jars cleared');
+}
+
+async function run() {
+  check(/^\d+$/.test(pgPort) && dbEnv.PGPASSWORD?.length === 64, 'Expected a private test cluster');
+  check(sql("select current_database() = 'brief_identity_qa' and current_user = 'brief_ci' and " +
+    "current_setting('server_version_num')::int/10000 = 17 and to_regnamespace('auth') is null " +
+    "and to_regnamespace('brief') is null and to_regrole('authenticated') is null;", 'preflight') === 't',
+    'Only an empty PostgreSQL 17 test cluster is supported');
+  sql("create role authenticated nologin; " +
+      "create role auth_qa login password '" + authPassword + "'; " +
+      "create schema auth authorization auth_qa; " +
+      "alter role auth_qa set search_path = auth, public; " +
+      "create role rest_qa login noinherit password '" + restPassword + "'; " +
+      "grant authenticated to rest_qa;", 'isolated roles');
+
+  const smtp = await listen(createServer(receiveMail));
+  const authPort = await availablePort(), restPort = await availablePort();
+  const provider = 'https://' + host + ':' + await listen(gateway(authPort, restPort));
+  let handler;
+  const api = createApiServer(req => handler(req), listener => httpsServer(tls, listener));
+  const origin = 'https://' + host + ':' + await listen(api);
+  // No production env switch. Test-only server, loopback and local SMTP only.
+  await start('auth', {
+    GOTRUE_API_HOST: host, PORT: String(authPort), API_EXTERNAL_URL: provider + '/auth/v1',
+    GOTRUE_SITE_URL: origin, GOTRUE_DB_DRIVER: 'postgres', DB_NAMESPACE: 'auth',
+    DATABASE_URL: databaseUrl('auth_qa', authPassword),
+    GOTRUE_JWT_SECRET: signingKey, GOTRUE_JWT_AUD: 'authenticated',
+    GOTRUE_JWT_DEFAULT_GROUP_NAME: 'authenticated', GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true',
+    GOTRUE_DISABLE_SIGNUP: 'false', GOTRUE_MAILER_AUTOCONFIRM: 'false',
+    GOTRUE_MAILER_URLPATHS_CONFIRMATION: '/verify',
+    GOTRUE_SMTP_HOST: host, GOTRUE_SMTP_PORT: String(smtp),
+    GOTRUE_SMTP_ADMIN_EMAIL: 'auth@example.invalid', GOTRUE_SMTP_SENDER_NAME: 'QA',
+  }, authPort, '/health');
+  sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
+    'provider identity grants');
+  for (const file of ['001_foundation', '002_access_control', '003_registration_management',
+    '004_projects_tasks', '005_verified_access']) {
+    sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
+  }
+  await start('postgrest', {
+    PGRST_DB_URI: databaseUrl('rest_qa', restPassword), PGRST_DB_SCHEMAS: 'brief',
+    PGRST_JWT_SECRET: signingKey, PGRST_JWT_AUD: 'authenticated',
+    PGRST_SERVER_HOST: host, PGRST_SERVER_PORT: String(restPort),
+  }, restPort, '/');
+  handler = createAccessHandler({supabaseUrl: provider, publicKey: 'local-gateway', origin, organizationId: orgId});
+  await exercise(origin, provider);
+}
+
+try {
+  await run();
+} catch (error) {
+  // Avoid disclosing raw network exceptions, e.g. confirmation URLs.
+  const safe = error.stack?.includes('at check (') && !error.message.includes('://');
+  console.error(safe ? error.message : 'Integration failed at ' +
+    (error.stack?.match(/identity-flow\.mjs:\d+/)?.[0] ?? 'startup'));
+  process.exitCode = 1;
+} finally {
+  for (const child of running) child.kill();
+  for (const server of listeners) {
+    server.closeAllConnections?.();
+    if (server.listening) server.close();
+  }
+}

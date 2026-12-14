@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check public/app.js && node --check public/sw.js && node --check public/model.mjs && node --check public/access-demo.mjs && node --check server/access.mjs && node --check server/http.mjs && node --check public/registration.mjs && node --check server/invite-qr.mjs && node --check server/runtime.mjs && node --check public/registration-live.mjs && node --check public/api/config.js && node --check public/task-board.mjs && node --check scripts/test-db.mjs && node scripts/check-qr.mjs",
+    "check": "node --check public/app.js && node --check public/sw.js && node --check public/model.mjs && node --check public/access-demo.mjs && node --check server/access.mjs && node --check server/http.mjs && node --check public/registration.mjs && node --check server/invite-qr.mjs && node --check server/runtime.mjs && node --check public/registration-live.mjs && node --check public/api/config.js && node --check public/task-board.mjs && node --check scripts/test-db.mjs && node scripts/check-qr.mjs && node --check tests/identity-flow.mjs",
     "start:api": "node server/http.mjs",
     "test:db": "node scripts/test-db.mjs",
-    "check:release": "node scripts/check-release.mjs"
+    "check:release": "node scripts/check-release.mjs",
+    "test:identity": "bash scripts/test-identity.sh"
   }
 }
