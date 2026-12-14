@@ -31,7 +31,22 @@ function navButton(name, index) {
   return item;
 }
 
-nav.replaceChildren(...tabs.map(navButton));
+const sectionButtons = new Map(tabs.map((name, index) => [name, navButton(name, index)]));
+const primary = ['Главная', 'Чаты', 'Задачи', 'Календарь', 'Проекты'];
+const mobile = matchMedia('(max-width: 700px)');
+const menu = document.querySelector('#sections');
+const more = document.querySelector('#more-nav');
+document.querySelector('#open-menu').onclick = () => menu.showModal();
+document.querySelector('#close-menu').onclick = () => menu.close();
+function arrangeNavigation() {
+  if (menu.open) menu.close();
+  const names = mobile.matches ? primary : tabs;
+  nav.replaceChildren(...names.map(name => sectionButtons.get(name)));
+  more.replaceChildren(...tabs.filter(name => !names.includes(name)).map(name => sectionButtons.get(name)));
+}
+mobile.addEventListener('change', arrangeNavigation);
+arrangeNavigation();
+
 function home() {
   const open = db.tasks.filter(t => t.status !== 'Выполнена' && t.status !== 'Отказ');
   const unread = db.announcements.filter(a => !a.read);
@@ -51,7 +66,8 @@ function home() {
   taskList.append(button('Все задачи →', () => go('Задачи'), 'text-action'));
 
   const schedule = card('События и объявления');
-  const today = new Date().toLocaleDateString('sv-SE');
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const event = db.events.reduce((next, entry) =>
     entry.date >= today && (!next || entry.date < next.date) ? entry : next, null);
   function shortcut(label, title, section) {
@@ -72,8 +88,9 @@ function home() {
 }
 
 function render(){
-  for (const [index, item] of [...nav.children].entries()) {
-    const selected = tabs[index] === tab;
+  if (menu.open) menu.close();
+  for (const [name, item] of sectionButtons) {
+    const selected = name === tab;
     item.classList.toggle('active', selected);
     if (selected) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');

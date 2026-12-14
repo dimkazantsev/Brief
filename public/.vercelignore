@@ -1,0 +1,4 @@
+# QA only. Deploy the reviewed allowlist in scripts/qa-files.json.
+registration-live.mjs
+.env*
+*.log

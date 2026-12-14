@@ -7,6 +7,7 @@ import {createRuntime} from '../server/runtime.mjs';
 const runtime = createRuntime({});
 const root = new URL('../public/', import.meta.url);
 const {headers} = JSON.parse(await readFile(new URL('vercel.json', root)));
+const assets = new Set(JSON.parse(await readFile(new URL('../scripts/qa-files.json', import.meta.url))));
 const types = {
   '.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.mjs': 'text/javascript', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json',
@@ -26,7 +27,7 @@ const server = createServer(async (req, res) => {
   }
   const file = path === '/' ? 'index.html' : path.slice(1);
   const type = types[extname(file)];
-  if (type && /^[a-z-]+\.[a-z]+$/.test(file) && file !== 'registration-live.mjs') {
+  if (type && assets.has(file) && file !== 'registration-live.mjs') {
     try {
       const body = await readFile(new URL(file, root));
       res.writeHead(200, {'Content-Type': type + '; charset=utf-8'});

@@ -88,12 +88,12 @@ a:focus-visible, button:focus-visible { outline: 3px solid #6054db; outline-offs
 @media (max-width: 700px) {
   .workspace header { font-size: 13px; justify-content: space-between; gap: 0 8px; }
   .workspace #crumb { display: none; }
-  #network { position: absolute; top: 22px; right: 16px; }
+  #network { position: absolute; top: 22px; right: 104px; }
   .workspace #reset { padding-inline: 8px; background: transparent; color: var(--muted); }
   .qa-note { font-size: 12px; padding-block: 12px; }
   .workspace .hero { border-radius: 18px; padding: 20px; }
   .hero p { font-size: 14px; max-width: 185px; }
-  .hero svg { right: -4%; max-width: 46%; }
+  .hero svg { right: 0; max-width: 46%; }
   .hero + .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-block: 12px; }
   .hero + .grid h2 { font-size: 13px; }
   .hero + .grid .number { font-size: 26px; }
@@ -109,4 +109,30 @@ a:focus-visible, button:focus-visible { outline: 3px solid #6054db; outline-offs
   .workspace .hero { padding: 16px; }
   .hero svg { max-width: 39%; }
   .hero p { max-width: 158px; }
+}
+
+#open-menu { display: none; }
+@media (max-width: 700px) {
+  .workspace main { padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
+  .workspace aside { padding: 8px 16px; }
+  .workspace .brand { margin: 0; min-height: 44px; }
+  .workspace .brand small { display: none; }
+  #open-menu { display: block; position: absolute; top: 8px; right: 16px; }
+  #nav {
+    position: fixed; inset: auto 0 0; z-index: 3; display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 6px 4px;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom)); background: var(--surface);
+    border-top: 1px solid var(--border); box-shadow: 0 -4px 20px #27234508;
+  }
+  .workspace #nav button { padding: 6px 0; flex-direction: column; justify-content: center;
+    font-size: clamp(10px, 2.85vw, 13px); gap: 3px; min-height: 52px; }
+  #nav button:focus-visible { outline-offset: -3px; }
+  #sections {
+    width: min(390px, calc(100vw - 32px)); max-height: 80dvh;
+    border: 0; border-radius: 20px; padding: 16px; color: var(--text);
+  }
+  #sections::backdrop { background: #17162f80; }
+  #sections > div { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  #menu-title { margin: 0; }
+  .workspace #more-nav { display: grid; overflow: visible; }
 }

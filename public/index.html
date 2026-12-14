@@ -12,6 +12,11 @@
 <body class="workspace">
   <aside>
     <div class="brand"><b>Б.</b><div>БРИФ<small>Твоя университетская среда</small></div></div>
+    <button id="open-menu" aria-haspopup="dialog" aria-controls="sections">Меню</button>
+    <dialog id="sections" aria-labelledby="menu-title">
+      <div><h2 id="menu-title">Все разделы</h2><button id="close-menu">Закрыть</button></div>
+      <nav id="more-nav" aria-label="Остальные разделы"></nav>
+    </dialog>
     <nav id="nav" aria-label="Разделы"></nav>
     <footer>Демонстрационная среда<br>Только вымышленные данные</footer>
   </aside>

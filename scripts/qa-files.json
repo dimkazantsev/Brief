@@ -1,0 +1,20 @@
+[
+  "access-demo.mjs",
+  "access.html",
+  "api/config.js",
+  "app.js",
+  "icon.svg",
+  "index.html",
+  "manifest.webmanifest",
+  "model.mjs",
+  "package.json",
+  "registration.css",
+  "registration.html",
+  "registration.mjs",
+  "style.css",
+  "sw.js",
+  "task-board.css",
+  "task-board.html",
+  "task-board.mjs",
+  "vercel.json"
+]

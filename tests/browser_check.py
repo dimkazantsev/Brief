@@ -27,8 +27,19 @@ with qa_browser() as (browser, base):
         screen.wait_for_selector("h1")
         actual = screen.evaluate("document.documentElement.scrollWidth")
         assert actual <= width, (width, actual)
+        if width <= 700:
+            bar = screen.locator("#nav")
+            visible = bar.locator("button:visible").all_text_contents()
+            assert visible == ["Главная", "Чаты", "Задачи", "Календарь", "Проекты"], visible
+            assert bar.bounding_box()["y"] > 780
+            screen.get_by_role("button", name="Меню", exact=True).click()
+            screen.get_by_role("button", name="Школы", exact=True).click()
+            assert screen.locator("h1").inner_text() == "Школы Алтайского края"
+            assert not screen.locator("#more-nav").is_visible()
+            bar.get_by_role("button", name="Главная", exact=True).click()
+            assert screen.locator("h1").inner_text() == "Мой БРИФ"
         screen.close()
     mobile=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
-    mp=mobile.new_page(); mp.on('pageerror',lambda error:errors.append(str(error))); visit(mp, base); mp.wait_for_selector('h1'); mp.screenshot(path='test-results/brief-mobile.png',full_page=True); assert mp.evaluate('document.documentElement.scrollWidth <= 390 && window.innerWidth === 390'); results.append('Мобильная ширина 390 px без горизонтального переполнения страницы')
+    mp=mobile.new_page(); mp.on('pageerror',lambda error:errors.append(str(error))); visit(mp, base); mp.wait_for_selector('h1'); mp.screenshot(path='test-results/brief-mobile.png',full_page=False); assert mp.evaluate('document.documentElement.scrollWidth <= 390 && window.innerWidth === 390'); results.append('Мобильная ширина 390 px без горизонтального переполнения страницы')
     assert not errors, errors
     print(json.dumps({'passed':len(results),'checks':results,'page_errors':errors},ensure_ascii=False,indent=2))
