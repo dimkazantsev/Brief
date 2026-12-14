@@ -3,7 +3,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
-import {request} from 'node:http';
+import {createServer as httpServer, request} from 'node:http';
 import {createServer as httpsServer} from 'node:https';
 import {createServer} from 'node:net';
 import {join} from 'node:path';
@@ -143,14 +143,18 @@ function gateway(authPort, restPort) {
   });
 }
 
-async function confirmEmail(provider) {
+async function receiveMessage() {
   for (let i = 0; i < 60 && !mail.length; i++) await delay(100);
   const raw = mail.shift();
   check(raw, 'No confirmation received at local SMTP');
   const body = raw.split(/\r\n\r\n/).slice(1).join('\r\n\r\n');
-  const decoded = /Content-Transfer-Encoding: base64/i.test(raw)
+  return /Content-Transfer-Encoding: base64/i.test(raw)
     ? Buffer.from(body, 'base64').toString('utf8')
     : body.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+async function confirmEmail(provider) {
+  const decoded = await receiveMessage();
   const href = decoded.match(/href=["']([^"']*\/verify\?[^"']+)["']/i)?.[1];
   check(href, 'Missing confirmation link');
   const link = new URL(href.replaceAll('&amp;', '&'));
@@ -221,7 +225,21 @@ async function exercise(origin, provider) {
   await owner('access/restrict', {orgId, userId: studentId, state: 'graduated'});
   check((await context()).state === 'graduated', 'Graduated expected');
   await ui.student.reload('Выпускник');
+  await ui.student.logout(false);
+  const next = password();
+  const code = await ui.student.reset(studentLogin.email, next, async () => {
+    const message = await receiveMessage();
+    const code = message.match(/BRIEF-OTP-(\d{6,10})/)?.[1];
+    check(code, 'No recovery code in local SMTP');
+    return code;
+  });
+  await student('auth/reset', {email: studentLogin.email, password: password(), code}, 400);
+  await student('auth/refresh', {}, 401);
+  await student('auth/login', studentLogin, 401);
+  await student('auth/login', {email: studentLogin.email, password: next});
+  await ui.student.login({email: studentLogin.email, password: next});
   await ui.student.logout();
+  console.log('PASS password reset in Chrome, old password, old refresh and OTP reuse denied');
   await ui.owner.logout();
   console.log('PASS isolated Chrome profiles at 390 and 1440, form, approval, status reload and logout');
   await student('access/invite', {orgId, role: 'student'}, 403);
@@ -249,6 +267,11 @@ async function run() {
       "grant authenticated to rest_qa;", 'isolated roles');
 
   const smtp = await listen(createServer(receiveMail));
+  const templatePort = await listen(httpServer((req, res) => {
+    if (req.url !== '/recovery.html') return res.writeHead(404).end();
+    res.writeHead(200, {'Content-Type': 'text/html'});
+    res.end('<p>BRIEF-OTP-{{ .Token }}</p>');
+  }));
   const authPort = await availablePort(), restPort = await availablePort();
   const provider = 'https://' + host + ':' + await listen(gateway(authPort, restPort));
   let handler;
@@ -263,6 +286,7 @@ async function run() {
     GOTRUE_JWT_DEFAULT_GROUP_NAME: 'authenticated', GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true',
     GOTRUE_DISABLE_SIGNUP: 'false', GOTRUE_MAILER_AUTOCONFIRM: 'false',
     GOTRUE_MAILER_URLPATHS_CONFIRMATION: '/auth/v1/verify',
+    GOTRUE_MAILER_TEMPLATES_RECOVERY: 'http://' + host + ':' + templatePort + '/recovery.html',
     GOTRUE_SMTP_HOST: host, GOTRUE_SMTP_PORT: String(smtp),
     GOTRUE_SMTP_ADMIN_EMAIL: 'auth@example.invalid', GOTRUE_SMTP_SENDER_NAME: 'QA',
   }, authPort, '/health');

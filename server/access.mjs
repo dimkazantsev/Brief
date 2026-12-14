@@ -26,6 +26,42 @@ export function createAccessHandler({supabaseUrl,publicKey,origin,organizationId
   const verified=u=>u&&uuid.test(u.id||'')&&typeof u.email==='string'&&!!u.email_confirmed_at;
   async function identity(token){if(!token)return null;const r=await request('/auth/v1/user',{method:'GET',token});return r.ok&&verified(r.body)?r.body:null}
   async function sessionCookies(r){const b=r.body;if(!r.ok||!b?.access_token||!b?.refresh_token)return null;const user=await identity(b.access_token);if(!user)return null;const seconds=Math.min(3600,Math.floor(Number(b.expires_in)||0));if(seconds<1)return null;return [cookie(ACCESS,b.access_token,seconds),cookie(REFRESH,b.refresh_token,604800)]}
+  async function recover(body, reset) {
+    const address = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (!text(address, 3, 254) || !email.test(address)) return result(400, {error: 'invalid_email'});
+    if (!reset) {
+      const sent = await request('/auth/v1/recover', {data: {email: address}});
+      if (sent.status === 429) return result(429, {error: 'try_later'});
+      if (sent.status >= 500) return result(503, {error: 'provider_unavailable'});
+      // Do not distinguish unknown accounts from accepted requests.
+      return result(202, {status: 'recovery_requested'});
+    }
+    const denied = () => result(400, {error: 'recovery_failed'});
+    if (typeof body.code !== 'string' || !/^\d{6,10}$/.test(body.code) ||
+        !passwordAcceptable(body.password, address)) return denied();
+    const verification = await request('/auth/v1/verify', {
+      data: {type: 'recovery', email: address, token: body.code},
+    });
+    if (verification.status === 429) return result(429, {error: 'try_later'});
+    if (verification.status >= 500) return result(503, {error: 'provider_unavailable'});
+    const token = verification.body?.access_token;
+    if (!verification.ok || !token) return denied();
+    let changed = false;
+    let revoked = false;
+    try {
+      const user = await identity(token);
+      if (!user || user.email.trim().toLowerCase() !== address) return denied();
+      const update = await request('/auth/v1/user', {method: 'PUT', token, data: {password: body.password}});
+      if (!update.ok) return denied();
+      changed = true;
+    } finally {
+      // The short-lived recovery session is never attached to a browser.
+      try {
+        revoked = (await request('/auth/v1/logout?scope=' + (changed ? 'global' : 'local'), {token})).ok;
+      } catch { /* Report the unresolved revocation even when the update succeeded. */ }
+    }
+    return result(200, {passwordChanged: changed, providerRevocationConfirmed: revoked}, clear());
+  }
   const page=b=>b.pageSize===undefined||Number.isInteger(b.pageSize)&&b.pageSize>=1&&b.pageSize<=100;
   const cursor=b=>b.after==null||uuid.test(b.after);
   const rpc={
@@ -50,6 +86,9 @@ export function createAccessHandler({supabaseUrl,publicKey,origin,organizationId
       if(method!=='POST')return result(405,{error:'method'});
       if(headers.origin!==app.origin||!/^application\/json(?:\s*;|$)/i.test(headers['content-type']||''))return result(403,{error:'origin_or_type'});
       if(!body||typeof body!=='object'||Array.isArray(body))return result(400,{error:'body'});
+      if(path==='/api/auth/recovery' || path==='/api/auth/reset'){
+        return await recover(body, path==='/api/auth/reset');
+      }
       if(path==='/api/auth/signup'){
         if(!text(body.email,3,254)||!email.test(body.email)||!passwordAcceptable(body.password,body.email))return result(400,{error:'invalid_credentials'});
         const r=await request('/auth/v1/signup',{data:{email:body.email.trim().toLowerCase(),password:body.password}});

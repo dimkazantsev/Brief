@@ -106,10 +106,23 @@ export async function browsers({dir, origin, port, running, check}) {
         await run('/refresh', {}, 'restore session');
         await see(label);
       },
-      async logout() {
+      async reset(email, nextPassword, receiveCode) {
+        await run('/url', {url: origin + '/registration.html'}, 'open password recovery');
+        await button('Забыли пароль?');
+        await fill("//input[@type='email']", email);
+        await button('Получить код');
+        await see('Новый пароль');
+        const code = await receiveCode();
+        await fill("//input[@autocomplete='one-time-code']", code);
+        await fill("//input[@autocomplete='new-password']", nextPassword);
+        await button('Сохранить пароль');
+        await see('Пароль изменён. Войдите заново.');
+        return code;
+      },
+      async logout(close = true) {
         await button('Выйти');
         await see('Вход');
-        await command(base, undefined, 'close profile', 'DELETE');
+        if (close) await command(base, undefined, 'close profile', 'DELETE');
       },
     };
   }
