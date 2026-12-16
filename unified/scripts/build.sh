@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo +1.85.1 fmt --all -- --check
+cargo +1.85.1 clippy --locked --offline --all-targets -- -D warnings
+cargo +1.85.1 test --locked --offline
+cargo +1.85.1 build --locked --offline --release --target wasm32-unknown-unknown
+mkdir -p dist/api
+cp site/index.html site/style.css site/app.mjs site/rust-core.mjs dist/
+cp target/wasm32-unknown-unknown/release/brief_core.wasm dist/
+printf '%s\n' '{"registrationEnabled":false,"environment":"qa","release":"0.7.0","engine":"rust-wasm-v1"}' > dist/api/config
+node --check dist/app.mjs
+node --test tests/wasm.test.mjs
+wc -c dist/brief_core.wasm

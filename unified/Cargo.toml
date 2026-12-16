@@ -1,0 +1,17 @@
+[package]
+name = "brief-core"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "brief_core"
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
