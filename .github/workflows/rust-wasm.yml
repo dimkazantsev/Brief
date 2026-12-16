@@ -18,3 +18,6 @@ jobs:
         working-directory: unified
       - run: bash scripts/build.sh
         working-directory: unified
+      - name: Chromium HTTP / WASM smoke and geometry comparison
+        run: node tests/browser-smoke.mjs
+        working-directory: unified

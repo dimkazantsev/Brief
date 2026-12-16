@@ -8,8 +8,9 @@ const states=['Назначена','В работе','На проверке','В
 test('real compiled WASM ABI and all progress counts through 100',()=>{
   assert.equal(core.brief_abi(),1);
   for(let total=0;total<=100;total++)for(let done=0;done<=total;done++) {
-    assert.equal(computeProgress(core,done,total),total?Math.round(done/total*100):0);
+    assert.equal(computeProgress(core,done,total),total?Math.round(done*100/total):0);
   }
+  assert.equal(computeProgress(core,23,40),58); // 57.5%, rounded without floating-point multiply error
   assert.throws(()=>computeProgress(core,2,1));
 });
 test('all ordered assignment arrays of length 1 through 4',()=>{
