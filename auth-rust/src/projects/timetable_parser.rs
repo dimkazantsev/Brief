@@ -92,7 +92,8 @@ pub(super) fn parse(raw: &str) -> Option<Vec<Value>> {
             || [title, location].into_iter().any(|s| {
                 s.chars().any(|c| {
                     c.is_control()
-                        || (markdown && matches!(c, '\\' | '<' | '>' | '[' | ']' | '\u{0060}' | '*'))
+                        || (markdown
+                            && matches!(c, '\\' | '<' | '>' | '[' | ']' | '\u{0060}' | '*'))
                 })
             })
             || !seen.insert((d, start, end, title, location))
@@ -110,7 +111,8 @@ mod tests {
 
     #[test]
     fn strict_table_and_tsv() {
-        let header = "| День | Начало | Конец | Название | Аудитория |\n| --- | --- | --- | --- | --- |\n";
+        let header =
+            "| День | Начало | Конец | Название | Аудитория |\n| --- | --- | --- | --- | --- |\n";
         let row = "| Понедельник | 09:00 | 10:30 | QA lesson | QA room |";
         let table = format!("{header}{row}");
         assert_eq!(
