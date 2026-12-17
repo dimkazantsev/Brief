@@ -15,6 +15,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 mod access;
+mod projects;
 
 const ACCESS: &str = "__Host-brief_access";
 const REFRESH: &str = "__Host-brief_refresh";
@@ -242,15 +243,16 @@ impl Provider {
         }
         let mut response = request.send().await.map_err(|_| ())?;
         let status = response.status().as_u16();
+        let limit = if path == "/rest/v1/rpc/task_page" { 2 * 1024 * 1024 } else { MAX_PROVIDER };
         if response
             .content_length()
-            .is_some_and(|size| size > MAX_PROVIDER as u64)
+            .is_some_and(|size| size > limit as u64)
         {
             return Err(());
         }
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
-            if chunk.len() > MAX_PROVIDER - data.len() {
+            if chunk.len() > limit - data.len() {
                 return Err(());
             }
             data.extend_from_slice(&chunk);
@@ -373,7 +375,7 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
             | "/api/auth/logout"
             | "/api/auth/recovery"
             | "/api/auth/reset"
-    ) && !access::known_route(&path)
+    ) && !access::known_route(&path) && !projects::known_route(&path)
     {
         return error(404, "not_found");
     }
@@ -396,7 +398,7 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     let password = field(&body, "password");
     let token = read_cookie(&headers, ACCESS);
     let refresh = read_cookie(&headers, REFRESH);
-    if access::known_route(&path) {
+    if access::known_route(&path) || projects::known_route(&path) {
         return access::handle(provider, &path, &body, token.as_deref()).await;
     }
     match path.as_str() {

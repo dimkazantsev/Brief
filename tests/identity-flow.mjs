@@ -173,7 +173,7 @@ function client(origin) {
       method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body),
       redirect: 'error', signal: AbortSignal.timeout(15000),
     });
-    check(response.status === expected, path + ' HTTP ' + response.status + ' expected ' + expected);
+    check((Array.isArray(expected)?expected.includes(response.status):response.status===expected), path + ' HTTP ' + response.status + ' expected ' + expected);
     for (const cookie of response.headers.getSetCookie()) {
       check(cookie.startsWith('__Host-') && cookie.includes('HttpOnly; Secure; SameSite=Strict'), 'Unsafe cookie');
       const [key, value] = cookie.split(';')[0].split('=');
@@ -255,6 +255,41 @@ async function exercise(origin, provider) {
   if(process.env.BRIEF_RUST_AUTH_BIN) {
     const directionId=randomUUID();
     sql("insert into brief.directions(id,org_id,name) values ('"+directionId+"','"+orgId+"','QA Direction');",'direction fixture');
+    // Project and task API exercised with genuine Auth cookies and PostgREST.
+    const projectId=randomUUID(),taskId=randomUUID(),secondTask=randomUUID();
+    await owner('work/projects',{orgId:randomUUID()},403);
+    await student('work/create-project',{orgId,directionId,projectId,title:'QA Project'},403);
+    check((await owner('work/create-project',{orgId,directionId,projectId,title:'QA Project'})).result===projectId,'Project creation failed');
+    check((await owner('work/projects',{orgId,pageSize:1})).result[0].id===projectId,'Project page');
+    await owner('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[studentId,studentId]},400);
+    await owner('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[randomUUID()]},400);
+    await student('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[studentId]},403);
+    check((await owner('work/create-task',{orgId,projectId,taskId,title:'QA task',description:'Synthetic',assignees:[studentId]})).result===taskId,'Task create');
+    const initial=(await student('work/tasks',{orgId,projectId,mine:true})).result;
+    check(initial.length===1&&initial[0].id===taskId&&initial[0].version===1&&initial[0].performers.length===1,'Task projection');
+    await student('work/tasks',{orgId,pageSize:21},400);
+    await student('work/task-action',{orgId,taskId,version:1,action:'approve'},403);
+    const race=await Promise.all([1,2].map(()=>student('work/task-action',{orgId,taskId,version:1,action:'accept'},[200,409])));
+    check(race.filter(x=>x.result?.state==='in_progress'&&x.result.version===2).length===1 && race.filter(x=>x.error==='stale_version').length===1,'Optimistic lock race');
+    check((await student('work/task-action',{orgId,taskId,version:2,action:'submit'})).result.state==='review','Submit');
+    await owner('work/task-action',{orgId,taskId,version:3,action:'return'},400);
+    check((await owner('work/task-action',{orgId,taskId,version:3,action:'return',reason:'QA revision'})).result.state==='in_progress','Return');
+    await student('work/task-action',{orgId,taskId,version:4,action:'submit'});
+    check((await owner('work/task-action',{orgId,taskId,version:5,action:'approve'})).result.state==='done','Approve');
+    await student('work/task-action',{orgId,taskId,version:6,action:'accept'},400);
+    // The owner also has a synthetic membership, purely to exercise two independent performers.
+    sql("insert into brief.members(org_id,user_id,role,state,display_name) values ('"+orgId+"','"+ownerId+"','student','active','QA owner member');",'assignee fixture');
+    await owner('work/create-task',{orgId,projectId,taskId:secondTask,title:'QA multi',assignees:[studentId,ownerId]});
+    await student('work/task-action',{orgId,taskId:secondTask,version:1,action:'accept'});
+    check((await student('work/task-action',{orgId,taskId:secondTask,version:2,action:'submit'})).result.state==='in_progress','Independent assignment aggregate');
+    check((await owner('work/task-action',{orgId,taskId:secondTask,version:3,action:'decline',reason:'QA unavailable'})).result.state==='review','Declined assignment aggregate');
+    const row=(await owner('work/tasks',{orgId,projectId})).result.find(x=>x.id===secondTask);
+    check(row.performers.some(p=>p.id===ownerId&&p.state==='declined'&&p.reason==='QA unavailable')&&row.performers.some(p=>p.id===studentId&&p.state==='review'),'Independent performer state');
+    await owner('work/task-action',{orgId,taskId:secondTask,version:4,action:'approve'});
+    const first=(await owner('work/tasks',{orgId,projectId,pageSize:1})).result;
+    const next=(await owner('work/tasks',{orgId,projectId,pageSize:1,after:first[0].id})).result;
+    check(first.length===1&&next.length===1&&first[0].id!==next[0].id,'Keyset pages');
+    console.log('PASS Rust project/task RPC, verified roles, concurrent version conflict, independent performers and pagination');
     await student('access/appoint-leader',{orgId,userId:studentId,directionId},403);
     await student('access/appoint-moderator',{orgId,userId:studentId},403);
     await student('access/invite',{orgId,role:'external'},403);
@@ -263,6 +298,7 @@ async function exercise(origin, provider) {
     await owner('access/restrict',{orgId,userId:studentId,state:'suspended'});
     check((await context()).state==='suspended','Suspension missing');
     await student('access/invite',{orgId,role:'student'},403);
+    await student('work/tasks',{orgId},403);
     // Separate synthetic DB fixture for moderator path after leader restriction.
     sql("update brief.members set state='active' where org_id='"+orgId+"' and user_id='"+studentId+"';",'restore synthetic fixture');
     await owner('access/appoint-moderator',{orgId,userId:studentId});

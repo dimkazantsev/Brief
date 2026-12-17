@@ -24,15 +24,15 @@ pub(super) fn known_route(path: &str) -> bool {
     path.strip_prefix(PREFIX)
         .is_some_and(|route| ROUTES.contains(&route))
 }
-fn uuid(value: &str) -> bool {
+pub(super) fn uuid(value: &str) -> bool {
     value.len() == 36
         && Uuid::parse_str(value)
             .is_ok_and(|id| id.hyphenated().to_string().eq_ignore_ascii_case(value))
 }
-fn optional(body: &Value, key: &str) -> bool {
+pub(super) fn optional(body: &Value, key: &str) -> bool {
     body.get(key).is_none_or(Value::is_null)
 }
-fn text(value: &str, min: usize, max: usize) -> bool {
+pub(super) fn text(value: &str, min: usize, max: usize) -> bool {
     (min..=max).contains(&value.trim().chars().count())
 }
 fn invite_token(value: &str) -> bool {
@@ -41,13 +41,13 @@ fn invite_token(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn page(body: &Value) -> Option<u64> {
+pub(super) fn page(body: &Value) -> Option<u64> {
     match body.get("pageSize") {
         None => Some(40),
         Some(v) => v.as_u64().filter(|n| (1..=100).contains(n)),
     }
 }
-fn cursor(body: &Value) -> bool {
+pub(super) fn cursor(body: &Value) -> bool {
     optional(body, "after") || uuid(field(body, "after"))
 }
 fn valid_state(value: &str) -> bool {
@@ -157,7 +157,12 @@ pub(super) async fn handle(
     if field(body, "orgId") != provider.org.to_string() {
         return error(403, "organization_scope");
     }
-    let Some((rpc, data)) = payload(path, body, field(&user, "email")) else {
+    let mapped = if super::projects::known_route(path) {
+        super::projects::payload(path, body)
+    } else {
+        payload(path, body, field(&user, "email"))
+    };
+    let Some((rpc, data)) = mapped else {
         return error(400, "invalid_payload");
     };
     // RPC names come only from the fixed map, not arbitrary request parameters.
@@ -169,6 +174,9 @@ pub(super) async fn handle(
         Err(_) => return unavailable(),
     };
     if !r.ok() {
+        if rpc == "task_action" && field(&r.body, "code") == "40001" {
+            return error(409, "stale_version");
+        }
         let status = if r.status == 401 {
             401
         } else if r.status == 403 || field(&r.body, "code") == "42501" {
