@@ -393,6 +393,25 @@ async function exercise(origin, provider) {
     check(sql("select count(*) from brief.event_signups where org_id='"+orgId+"' and event_id='"+signupId+"';",'signup count')==='1','Duplicate event signup');
     check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+signupId+"' and action='event.signup';",'signup audit')==='1','Duplicate signup audit');
     console.log('PASS concurrent capacity, idempotent event registration and audit');
+    const loser=winner===student?owner:student;
+    const firstRoster=(await owner('work/event-participants',signupPayload)).result;
+    check(firstRoster.length===1&&firstRoster[0].user_id===(winner===student?studentId:ownerId),'Initial roster');
+    check(Object.keys(firstRoster[0]).sort().join(',')==='display_name,registered_at,user_id','Roster minimization');
+    await student('work/event-participants',signupPayload,403);
+    await owner('work/event-participants',{...signupPayload,orgId:randomUUID()},403);
+    await owner('work/event-participants',{...signupPayload,pageSize:21},400);
+    await owner('work/event-participants',{...signupPayload,after:randomUUID()},400);
+    check((await loser('work/withdraw-event',signupPayload)).result.signup_count===1,'Cannot withdraw another participant');
+    const withdrawals=await Promise.all([1,2].map(()=>winner('work/withdraw-event',signupPayload)));
+    check(withdrawals.every(x=>x.result.registered===false&&x.result.signup_count===0),'Concurrent idempotent withdrawal');
+    check(sql("select count(*) from brief.event_signups where org_id='"+orgId+"' and event_id='"+signupId+"' and withdrawn_at is not null;",'withdrawn history')==='1','Withdrawn row retained');
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+signupId+"' and action='event.withdraw';",'withdraw audit')==='1','Duplicate withdrawal audit');
+    check((await loser('work/signup-event',signupPayload)).result.signup_count===1,'Released place reusable');
+    await winner('work/signup-event',signupPayload,409);
+    await loser('work/withdraw-event',signupPayload);
+    check((await winner('work/signup-event',signupPayload)).result.signup_count===1,'Reactivation of existing signup');
+    check((await owner('work/event-participants',{...signupPayload,after:firstRoster[0].user_id})).result.length===0,'Roster keyset');
+    console.log('PASS withdrawal, reusable capacity, reactivation, history and scoped roster');
     const announcementId=randomUUID(),legacyAnnouncement=randomUUID();
     const announcement={orgId,announcementId,title:'QA separate announcement',description:'QA notice body'};
     sql("insert into brief.announcements(org_id,id,title,body) values ('"+orgId+"','"+legacyAnnouncement+"','Legacy private','QA hidden');",'unclassified notice');
@@ -451,6 +470,7 @@ async function exercise(origin, provider) {
     check(cancelled.version===3&&cancelled.cancelled_at,'Cancellation');
     check((await owner('work/cancel-event',{orgId,eventId:lifeId,version:2})).result.cancelled_at===cancelled.cancelled_at,'Idempotent cancellation');
     await student('work/signup-event',{orgId,eventId:lifeId},400);
+    await student('work/withdraw-event',{orgId,eventId:lifeId},400);
     const lifeRange={orgId,start:stamp(new Date(+future-3600000)),end:stamp(new Date(+future+7200000))};
     const cancelledRow=(await student('work/events',lifeRange)).result.find(x=>x.id===lifeId);
     check(cancelledRow?.cancelled_at&&cancelledRow.signup_count===1&&!cancelledRow.can_signup,'Cancelled calendar state and retained signups');
@@ -476,6 +496,8 @@ async function exercise(origin, provider) {
     await student('work/tasks',{orgId},403);
     await student('work/events',range,403);
     await student('work/signup-event',{orgId,eventId:signupId},403);
+    await student('work/withdraw-event',{orgId,eventId:signupId},403);
+    await student('work/event-participants',{orgId,eventId:signupId},403);
     await student('work/announcements',{orgId},403);
     await student('work/acknowledge-announcement',{orgId,announcementId},403);
     await student('work/history',{orgId,taskId},403);
@@ -573,7 +595,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

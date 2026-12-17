@@ -23,6 +23,8 @@ const ROUTES: &[&str] = &[
     "events",
     "create-event",
     "signup-event",
+    "withdraw-event",
+    "event-participants",
     "change-event",
     "cancel-event",
     "announcements",
@@ -187,6 +189,14 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
         "acknowledge-announcement" if uuid(field(body, "announcementId")) => (
             "acknowledge_announcement",
             json!({"o":org,"a":field(body,"announcementId")}),
+        ),
+        "withdraw-event" if uuid(field(body, "eventId")) => (
+            "withdraw_calendar_signup",
+            json!({"o":org,"e":field(body,"eventId")}),
+        ),
+        "event-participants" if uuid(field(body, "eventId")) && cursor(body) => (
+            "event_participant_page",
+            json!({"o":org,"e":field(body,"eventId"),"after_id":body["after"],"page_size":bounded_page(body,20)?}),
         ),
         "signup-event" if uuid(field(body, "eventId")) => (
             "signup_calendar_event",
@@ -400,6 +410,14 @@ mod tests {
         assert_eq!(rpc, "cancel_calendar_event");
         assert_eq!(data, json!({"o":O,"e":A,"expected":2}));
         assert!(payload("/api/work/cancel-event", &json!({"orgId":O,"eventId":A})).is_none());
+    }
+    #[test]
+    fn participant_routes_are_scoped() {
+        let b = json!({"orgId":O,"eventId":A,"userId":B});
+        let (rpc, data) = payload("/api/work/withdraw-event", &b).unwrap();
+        assert_eq!(rpc, "withdraw_calendar_signup");
+        assert_eq!(data, json!({"o":O,"e":A}));
+        assert!(payload("/api/work/event-participants", &json!({"orgId":O,"eventId":A,"pageSize":21})).is_none());
     }
     #[test]
     fn signup_uses_only_session_identity() {
