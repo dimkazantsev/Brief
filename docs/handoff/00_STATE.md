@@ -2,7 +2,7 @@
 
 ## 0.8.0 / RUST-02a
 
-Шесть POST маршрутов авторизации и GET session перенесены в Rust, фактический интеграционный тест с Auth, SMTP, PostgreSQL и Chrome прошел. [Отчет RUST-02](verification/RUST_02.md). Маршруты доступа и приглашения остаются Node, production заблокирован. Следующая точка RUST-02b. Публикация 0.8.0 представляет только QA клиент, статус нового commit проверять в Actions.
+Шесть POST маршрутов авторизации и GET session перенесены в Rust, фактический интеграционный тест с Auth, SMTP, PostgreSQL и Chrome прошел. [Отчет RUST-02](verification/RUST_02.md). Маршруты доступа и приглашения остаются Node, production заблокирован. Следующая точка RUST-02b. Проверенная QA публикация 0.8.0: https://brief-raxkhtkmu-richard-alabama-3123.vercel.app/. Все три CI успешны, Vercel READY, HTTP config подтвержден. Публикация представляет только QA клиент. Сервер Rust не размещен в публичном контуре.
 
 ## 0.7.0 / unified Rust QA
 
