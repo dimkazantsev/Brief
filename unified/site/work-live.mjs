@@ -43,7 +43,8 @@ function fail(e){
    rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;selectedProject=null;dialogTask=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
- }else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
+ }else if(e.code==='creation_conflict')notice('Этот идентификатор уже использован. Проверьте существующую запись перед созданием новой.');
+ else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
 }
 function showDialog(title,body){
  modal.innerHTML='<div class="modal-head"><h2 id="modal-title" style="min-width:0;overflow-wrap:anywhere">'+esc(title)+'</h2><button class="ghost" type="button" data-action="close">Закрыть</button></div><div class="modal-body">'+body+'</div>';

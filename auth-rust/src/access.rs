@@ -174,6 +174,11 @@ pub(super) async fn handle(
         Err(_) => return unavailable(),
     };
     if !r.ok() {
+        if matches!(rpc, "create_project_replay" | "create_task_replay")
+            && field(&r.body, "code") == "40001"
+        {
+            return error(409, "creation_conflict");
+        }
         if rpc == "signup_calendar_event" && field(&r.body, "code") == "23514" {
             return error(409, "event_full");
         }

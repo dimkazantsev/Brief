@@ -402,7 +402,7 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 return None;
             }
             (
-                "create_project_details",
+                "create_project_replay",
                 json!({"o":org,"d":direction,"p":project,"n":title,"descr":description,"due":body["due"]}),
             )
         }
@@ -421,7 +421,7 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 return None;
             }
             (
-                "create_task",
+                "create_task_replay",
                 json!({"o":org,"p":project,"t":task,"n":title,"descr":description,"due":body["due"],"assignees":body["assignees"]}),
             )
         }
@@ -623,7 +623,7 @@ mod tests {
     fn project_metadata_and_visible_progress() {
         let p = json!({"orgId":O,"projectId":A,"directionId":B,"title":"QA","description":"Details","due":"2026-12-18T10:00:00Z"});
         let (rpc, data) = payload("/api/work/create-project", &p).unwrap();
-        assert_eq!(rpc, "create_project_details");
+        assert_eq!(rpc, "create_project_replay");
         assert_eq!(data["descr"], "Details");
         let mut invalid = p.clone();
         invalid["description"] = json!("a".repeat(501));
@@ -718,7 +718,7 @@ mod tests {
         let mut t = json!({"orgId":O,"projectId":A,"taskId":B,"title":"QA task","assignees":[A,B],"due":"2026-12-18T10:00:00Z"});
         assert_eq!(
             payload("/api/work/create-task", &t).unwrap().0,
-            "create_task"
+            "create_task_replay"
         );
         t["assignees"] = json!([A, A]);
         assert!(payload("/api/work/create-task", &t).is_none());

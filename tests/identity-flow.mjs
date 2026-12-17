@@ -260,19 +260,33 @@ async function exercise(origin, provider) {
     await owner('work/projects',{orgId:randomUUID()},403);
     await student('work/create-project',{orgId,directionId,projectId,title:'QA Project'},403);
     check((await owner('work/create-project',{orgId,directionId,projectId,title:'QA Project',description:'QA description',due:'2026-12-18T10:00:00Z'})).result===projectId,'Project creation failed');
+    const projectReplay={orgId,directionId,projectId,title:'QA Project',description:'QA description',due:'2026-12-18T10:00:00Z'};
+    const projectRepeats=await Promise.all([1,2].map(()=>owner('work/create-project',projectReplay)));
+    check(projectRepeats.every(x=>x.result===projectId),'Project replay');
+    check((await owner('work/create-project',{...projectReplay,title:'Different title'},409)).error==='creation_conflict','Project conflict');
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+projectId+"' and action='project.create';",'project create audit')==='1','Project duplicate audit');
     const createdProject=(await owner('work/projects',{orgId,pageSize:1})).result[0];
     check(createdProject.id===projectId&&createdProject.description==='QA description'&&Date.parse(createdProject.due_at)===Date.parse('2026-12-18T10:00:00Z')&&createdProject.progress===0,'Project metadata');
     await owner('work/create-project',{orgId,directionId,projectId:randomUUID(),title:'Oversized',description:'x'.repeat(501)},400);
     await owner('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[studentId,studentId]},400);
     await owner('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[randomUUID()]},400);
     await student('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[studentId]},403);
-    check((await owner('work/create-task',{orgId,projectId,taskId,title:'QA task',description:'Synthetic',assignees:[studentId]})).result===taskId,'Task create');
+    const taskReplay={orgId,projectId,taskId,title:'QA task',description:'Synthetic',assignees:[studentId]};
+    const taskCreates=await Promise.all([1,2].map(()=>owner('work/create-task',taskReplay)));
+    check(taskCreates.every(x=>x.result===taskId),'Concurrent task creation replay');
+    check((await owner('work/create-task',{...taskReplay,title:'Different title'},409)).error==='creation_conflict','Task conflict');
+    await student('work/create-task',taskReplay,403);
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+taskId+"' and action='task.create';",'task create audit')==='1','Task duplicate audit');
     const initial=(await student('work/tasks',{orgId,projectId,mine:true})).result;
     check(initial.length===1&&initial[0].id===taskId&&initial[0].version===1&&initial[0].performers.length===1,'Task projection');
     await student('work/tasks',{orgId,pageSize:21},400);
     await student('work/task-action',{orgId,taskId,version:1,action:'approve'},403);
     const race=await Promise.all([1,2].map(()=>student('work/task-action',{orgId,taskId,version:1,action:'accept'},[200,409])));
     check(race.filter(x=>x.result?.state==='in_progress'&&x.result.version===2).length===1 && race.filter(x=>x.error==='stale_version').length===1,'Optimistic lock race');
+    check((await owner('work/create-task',taskReplay)).result===taskId,'Replay after acceptance');
+    const replayed=(await student('work/task-detail',{orgId,taskId})).result[0];
+    check(replayed.version===2&&replayed.state==='in_progress','Replay changed task state');
+    console.log('PASS same-author create replay, concurrent task creation, conflict and unchanged performer state');
     await owner('work/submit-result',{orgId,taskId,version:2,result:'Not assigned',links:[]},403);
     await student('work/submit-result',{orgId,taskId,version:2,result:'Unsafe',links:['javascript:alert(1)']},400);
     check((await student('work/submit-result',{orgId,taskId,version:2,result:'QA first result',links:['https://example.invalid/first']})).result.state==='review','Submit with result');
@@ -686,7 +700,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
