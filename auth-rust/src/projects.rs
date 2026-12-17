@@ -700,7 +700,12 @@ mod tests {
         assert_eq!(unfolded.matches("\r\nBEGIN:VEVENT\r\n").count(), 1);
         assert!(unfolded.contains("TRIGGER:-PT15M\r\n"));
         row["minutes"] = json!(0);
-        assert!(!calendar_export(&row).unwrap()["content"].as_str().unwrap().contains("VALARM"));
+        assert!(
+            !calendar_export(&row).unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .contains("VALARM")
+        );
         row["start"] = json!("invalid");
         assert!(calendar_export(&row).is_none());
     }
