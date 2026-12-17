@@ -228,6 +228,40 @@ fn preview_rows(raw: &str, group: &str, week: &str) -> Option<Value> {
     Some(json!({"entries":entries,"group":group,"week":week}))
 }
 
+async fn reviewed_preview(
+    provider: &Provider,
+    mut data: Value,
+    group: &str,
+    week: &str,
+    token: &str,
+) -> Response {
+    let r = match provider
+        .post(
+            "/rest/v1/rpc/timetable_revision",
+            json!({"o":provider.org.to_string(),"g":group,"w":week}),
+            Some(token),
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return unavailable(),
+    };
+    if !r.ok() {
+        return if r.status == 403 || field(&r.body, "code") == "42501" {
+            error(403, "operation_denied")
+        } else {
+            unavailable()
+        };
+    }
+    let revision = field(&r.body, "revision");
+    if revision.len() != 64 || r.body["active"].as_u64().is_none() {
+        return unavailable();
+    }
+    data["revision"] = json!(revision);
+    data["previousCount"] = r.body["active"].clone();
+    reply(200, json!({"result":data}), vec![])
+}
+
 pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> Response {
     let group = field(body, "group").trim();
     let week = field(body, "week");
@@ -259,12 +293,12 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
     if !matches!(mode.as_str(), "direct" | "apify" | "synthetic") {
         return error(503, "timetable_source_disabled");
     }
-    if let Some(data) = CACHE
+    let cached = CACHE
         .lock()
         .ok()
-        .and_then(|cache| cache.as_ref()?.lookup(&url, group, week, Instant::now()))
-    {
-        return reply(200, json!({"result":data}), vec![]);
+        .and_then(|cache| cache.as_ref()?.lookup(&url, group, week, Instant::now()));
+    if let Some(data) = cached {
+        return reviewed_preview(provider, data, group, week, token).await;
     }
     let Ok(_permit) = FETCH_PERMIT.try_acquire() else {
         return error(429, "try_later");
@@ -280,7 +314,7 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
     let Some(data) = preview_rows(&raw, group, week) else {
         return error(422, "timetable_source_invalid");
     };
-    reply(200, json!({"result":data}), vec![])
+    reviewed_preview(provider, data, group, week, token).await
 }
 
 #[cfg(test)]

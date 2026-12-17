@@ -187,6 +187,9 @@ pub(super) async fn handle(
         {
             return error(409, "creation_conflict");
         }
+        if rpc == "import_group_timetable_reviewed" && field(&r.body, "code") == "40001" {
+            return error(409, "timetable_changed");
+        }
         if matches!(rpc, "signup_calendar_event" | "event_signup_versioned")
             && field(&r.body, "code") == "23514"
         {

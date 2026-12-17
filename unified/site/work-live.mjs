@@ -373,15 +373,17 @@ document.addEventListener('click',e=>{
    if(!f||!canPublishEvent())return;
    const group=f.elements.group.value.trim(),week=f.elements.week.value,source=f.elements.source.value.trim();
    f.elements.confirmed.checked=false;
-   if(f.dataset.preview){f.elements.entries.value='';delete f.dataset.preview;}
+   if(f.dataset.preview){f.elements.entries.value='';delete f.dataset.preview;delete f.dataset.revision;}
    if(!group||!week||!source){status.textContent='Укажите группу, понедельник и ссылку на расписание.';return}
    status.textContent='Получаем официальное расписание…';
    try{
     const preview=await call('work/preview-timetable',{group,week,source});
     if(preview.group!==group||preview.week!==week||!Array.isArray(preview.entries)||!preview.entries.length)throw Error('Invalid preview');
     f.elements.entries.value=preview.entries.map(r=>[r.day,r.start,r.end,r.title,r.location].join('\t')).join('\n');
+    if(!/^[0-9a-f]{64}$/.test(preview.revision)||!Number.isSafeInteger(preview.previousCount))throw Error('Invalid revision');
     f.dataset.preview=JSON.stringify([group,week,source]);
-    status.textContent='Получено занятий '+preview.entries.length+'. Сверьте неделю, затем подтвердите импорт.';
+    f.dataset.revision=preview.revision;
+    status.textContent='Получено занятий '+preview.entries.length+'. Сейчас сохранено '+preview.previousCount+'. Сверьте неделю, затем подтвердите импорт.';
    }catch(e){if([401,403].includes(e.status))throw e;status.textContent=e.code==='timetable_source_disabled'?'Автополучение не настроено. Можно вставить официальный iCal вручную.':'Не удалось получить корректное расписание. Сохраненные данные не изменены.'}
    return;
   }
@@ -500,8 +502,8 @@ document.addEventListener('submit',e=>{
    const table=String(data.get('entries')||'');
    if(!data.get('confirmed')||!table.trim()){notice('Подтвердите полноту недели.');return}
    let result;
-   try{result=await call('work/import-timetable',{group:get('group'),week:get('week'),table,confirmed:true})}
-   catch(e){if(e.status!==400)throw e;notice('Расписание не распознано. Проверьте формат, группу, время и полноту недели. Расписание не изменено.');return}
+   try{result=await call('work/import-timetable',{group:get('group'),week:get('week'),table,confirmed:true,expectedRevision:f.dataset.revision})}
+   catch(e){if(e.code==='timetable_changed'){f.elements.confirmed.checked=false;notice('Расписание уже изменилось. Получите актуальный вариант заново.');return}if(e.status!==400)throw e;notice('Расписание не распознано. Проверьте формат, группу, время и полноту недели. Расписание не изменено.');return}
    modal.close();lessonCursor=null;await load();notice('Импортировано занятий '+result.active);return;
   }
   if(f.id==='set-timezone'){const zone=get('zone')||null;if(zone&&!validZone(zone)){notice('Укажите допустимый часовой пояс');return}const result=await call('work/set-timezone',{zone});preferredZone=result.zone;weekOffset=0;dayIndex=todayIndex();cursor=null;eventCursor=null;lessonCursor=null;modal.close();await load();notice('Часовой пояс сохранен');return}

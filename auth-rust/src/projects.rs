@@ -273,10 +273,24 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                     return None;
                 }
             }
-            (
-                "import_group_timetable",
-                json!({"o":org,"g":group,"w":week,"entries":entries}),
-            )
+            if let Some(expected) = body.get("expectedRevision") {
+                let expected = expected.as_str()?;
+                if expected.len() != 64
+                    || !expected.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    || body.get("confirmed") != Some(&Value::Bool(true))
+                {
+                    return None;
+                }
+                (
+                    "import_group_timetable_reviewed",
+                    json!({"o":org,"g":group,"w":week,"entries":entries,"expected":expected}),
+                )
+            } else {
+                (
+                    "import_group_timetable",
+                    json!({"o":org,"g":group,"w":week,"entries":entries}),
+                )
+            }
         }
         "events" if cursor(body) => {
             let start = field(body, "start");
