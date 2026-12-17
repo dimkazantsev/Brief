@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 mod access;
 mod projects;
+mod reminder_delivery;
 
 const ACCESS: &str = "__Host-brief_access";
 const REFRESH: &str = "__Host-brief_refresh";
@@ -614,13 +615,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .provider
         .as_ref()
         .and_then(projects::timetable_source::start_sync);
+    let delivery = app.provider.as_ref().and_then(reminder_delivery::start);
     // Never log credentials, URLs from requests, cookies, tokens or provider bodies.
     let result = axum::serve(listener, Router::new().fallback(handle).with_state(app))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await;
-    for task in [prefetch, sync].into_iter().flatten() {
+    for task in [prefetch, sync, delivery].into_iter().flatten() {
         task.abort();
         let _ = task.await;
     }

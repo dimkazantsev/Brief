@@ -22,6 +22,9 @@ const running = [], listeners = [];
 const mail = [];
 let timetableSourceStatus = 200;
 let timetableSourceExtra = '';
+const reminderDeliveries = new Map();
+let reminderDeliveryRequests = 0;
+let reminderLoseReply = false;
 let timetableSourceCalendar = null;
 let timetableRequests = 0;
 const syntheticCalendar = [
@@ -149,6 +152,23 @@ function gateway(authPort, restPort) {
       if(req.headers.authorization||req.headers.apikey||req.headers.cookie)return res.writeHead(403).end();
       if(timetableSourceStatus!==200)return res.writeHead(timetableSourceStatus,{'content-type':'text/html'}).end('404 Not Found');
       return res.writeHead(200,{'content-type':'text/calendar; charset=utf-8'}).end((timetableSourceCalendar??syntheticCalendar).replace('END:VCALENDAR',timetableSourceExtra+'END:VCALENDAR'));
+    }
+    if(req.url==='/qa/reminder-delivery'&&req.method==='POST'){
+      const key=req.headers['idempotency-key'];
+      if(req.headers.authorization||req.headers.apikey||req.headers.cookie||!(/^[0-9a-f]{64}$/.test(key??'')))return res.writeHead(403).end();
+      let raw='';
+      req.on('data',chunk=>{raw+=chunk;if(raw.length>4096)req.destroy()});
+      req.on('end',()=>{
+        try{
+          const body=JSON.parse(raw);
+          if(typeof body.title!=='string'||typeof body.starts_at!=='string'||Object.keys(body).length!==2)return res.writeHead(400).end();
+          reminderDeliveryRequests++;
+          if(!reminderDeliveries.has(key))reminderDeliveries.set(key,body);
+          if(reminderLoseReply){reminderLoseReply=false;return res.writeHead(503).end()}
+          return res.writeHead(204).end();
+        }catch{return res.writeHead(400).end()}
+      });
+      return;
     }
     const auth = req.url.startsWith('/auth/v1/');
     if (!auth && !req.url.startsWith('/rest/v1/rpc/')) return res.writeHead(404).end();
@@ -633,6 +653,53 @@ async function exercise(origin, provider) {
     check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+reminderId+"' and action='event.reminder.seen';",'reminder receipt audit')==='2','Duplicate receipt audit');
     await student('work/set-reminder-preference',{orgId,minutes:60});
     console.log('PASS event reminders, personal settings, version, replay, browser receipt, withdrawal and cancellation');
+    const deliveryId=randomUUID();
+    const deliveryEvent={...reminderEvent,eventId:deliveryId,title:'QA transport reminder'};
+    await owner('work/create-event',deliveryEvent);
+    await student('work/signup-event',{orgId,eventId:deliveryId});
+    await student('work/set-reminder-preference',{orgId,minutes:15});
+    const deliveryCount=()=>Number(sql("select count(*) from brief.event_delivery_attempts where event_id='"+deliveryId+"' and delivered_at is not null;",'delivery receipt'));
+    const deliveryToken=join(dir,'reminder-delivery-token');
+    const studentToken=student.qaAccessToken();
+    check(typeof studentToken==='string'&&studentToken.length>30,'Missing student transport token');
+    writeFileSync(deliveryToken,studentToken,{mode:0o600});
+    const deliveryPort=await availablePort();
+    await start('brief-auth',{
+      PORT:String(deliveryPort),BRIEF_AUTH_MODE:'integration',BRIEF_SYNTHETIC_ONLY:'true',
+      BRIEF_AUTH_URL:provider,BRIEF_ORIGIN:origin,BRIEF_ORG_ID:orgId,
+      BRIEF_AUTH_CA_FILE:join(dir,'ca.pem'),BRIEF_AUTH_PUBLIC_KEY:'local-gateway',
+      BRIEF_REMINDER_DELIVERY:'synthetic',BRIEF_REMINDER_TOKEN_FILE:deliveryToken,BRIEF_REMINDER_TEST_SECONDS:'1',
+    },deliveryPort,'/api/config');
+    const deliveryProcess=running.at(-1);
+    const waitDelivery=async(predicate,label)=>{
+      for(let i=0;i<100;i++){if(predicate())return;await delay(100)}
+      check(false,label);
+    };
+    try{
+      await delay(1500);
+      check(reminderDeliveryRequests===0,'Delivered without opt-in');
+      reminderLoseReply=true;
+      sql("insert into brief.event_delivery_opt_in values ('"+orgId+"','"+studentId+"');",'synthetic consent');
+      await waitDelivery(()=>[...reminderDeliveries.values()].some(x=>x.title===deliveryEvent.title),'No external transport attempt');
+      // Force lease expiry in the isolated fixture to test a lost receipt retry.
+      await delay(300);
+      check(deliveryCount()===0,'Failed transport marked complete');
+      sql("update brief.event_delivery_attempts set lease_until=clock_timestamp()-interval '1 second' where event_id='"+deliveryId+"';",'retry lease');
+      await waitDelivery(()=>deliveryCount()===1,'No transport receipt');
+      check([...reminderDeliveries.values()].filter(x=>x.title===deliveryEvent.title).length===1,'Duplicate external delivery');
+      check(reminderDeliveryRequests>=2,'Lost receipt was not retried');
+      check((await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===deliveryId),'Transport must not mark personal receipt');
+      await student('work/withdraw-event',{orgId,eventId:deliveryId});
+      await owner('work/change-event',{...deliveryEvent,title:'QA withdrawn transport',version:1});
+      await delay(1600);
+      check(![...reminderDeliveries.values()].some(x=>x.title==='QA withdrawn transport'),'Transport sent after withdrawal');
+      await owner('work/cancel-event',{orgId,eventId:deliveryId,version:2});
+      console.log('PASS external synthetic TLS reminder transport, opt-in, lost receipt retry, deduplication and separate personal receipt');
+    }finally{
+      deliveryProcess.kill();
+      writeFileSync(deliveryToken,'');
+      await student('work/set-reminder-preference',{orgId,minutes:60});
+    }
     const templateId=randomUUID(),otherTemplateId=randomUUID();
     const tpl={orgId,templateId,kind:'consultation',title:'QA reusable consultation',description:'QA template body',location:'QA room',capacity:2,durationMinutes:60};
     await student('work/save-event-template',tpl,403);
@@ -930,7 +997,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup', '029_reviewed_timetable_revision', '030_timetable_preview_diff', '031_safe_timetable_refresh']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup', '029_reviewed_timetable_revision', '030_timetable_preview_diff', '031_safe_timetable_refresh', '032_event_delivery']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

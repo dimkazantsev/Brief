@@ -99,7 +99,7 @@ pub(crate) fn start_prefetch() -> Option<tokio::task::JoinHandle<()>> {
 
 // Only an explicitly configured, short-lived QA credential is accepted.
 // A future production worker requires its own restricted identity and approval.
-fn sync_token(path: &Path) -> Option<String> {
+pub(crate) fn sync_token(path: &Path) -> Option<String> {
     let metadata = std::fs::symlink_metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > 4096 {
         return None;
