@@ -140,6 +140,14 @@ fn ordinal(s: &str) -> Option<u32> {
     Some(years + months[..m - 1].iter().sum::<u32>() + d - 1)
 }
 
+pub(super) fn week_ordinal(week: &str) -> Option<u32> {
+    if week.len() != 10 || !week.is_ascii() || &week[4..5] != "-" || &week[7..8] != "-" {
+        return None;
+    }
+    let monday = ordinal(&week.replace('-', ""))?;
+    ((monday + 5) % 7 == 0).then_some(monday)
+}
+
 fn campus_stamp(s: &str) -> Option<(u32, String)> {
     if s.len() != 15
         || !s.is_ascii()
@@ -184,13 +192,7 @@ pub(super) fn parse_asu_ics(raw: &str, group: &str, week: &str) -> Option<Vec<Va
     {
         return None;
     }
-    if week.len() != 10 || !week.is_ascii() || &week[4..5] != "-" || &week[7..8] != "-" {
-        return None;
-    }
-    let monday = ordinal(&week.replace('-', ""))?;
-    if (monday + 5) % 7 != 0 {
-        return None;
-    }
+    let monday = week_ordinal(week)?;
     let mut lines: Vec<String> = Vec::new();
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix(' ').or_else(|| line.strip_prefix('\t')) {

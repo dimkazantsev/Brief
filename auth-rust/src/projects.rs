@@ -7,6 +7,7 @@ use super::{
 use serde_json::{Value, json};
 use std::collections::HashSet;
 mod timetable_parser;
+pub(super) mod timetable_source;
 
 const PREFIX: &str = "/api/work/";
 const ROUTES: &[&str] = &[
@@ -25,6 +26,7 @@ const ROUTES: &[&str] = &[
     "calendar",
     "timetable",
     "import-timetable",
+    "preview-timetable",
     "get-timezone",
     "set-timezone",
     "events",

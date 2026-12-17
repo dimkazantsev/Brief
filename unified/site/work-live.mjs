@@ -150,7 +150,7 @@ async function loadRecipients(){
  form.querySelector('[data-action="first-recipients"]').hidden=false;
 }
 function timetableImport(){
- showDialog('Импорт расписания','<form class="form" id="import-timetable"><p class="small">Сверьте полную неделю с <a href="https://www.asu.ru/timetable/students/" target="_blank" rel="noopener noreferrer">официальным расписанием АлтГУ</a>. Время кампуса Asia/Barnaul. Повторный импорт заменяет активные занятия выбранной группы и недели. Не вводите имена или контакты.</p><label>Группа<input class="input-full" name="group" maxlength="80" required></label><label>Понедельник недели<input class="input-full" name="week" type="date" required></label><label>Занятия из парсера или вручную (день, начало, конец, название, аудитория)<p class="small muted">Вставьте содержимое официального файла iCal (кнопка Экспорт в iCal на странице группы), полную таблицу Markdown с заголовками День | Начало | Конец | Название | Аудитория или строки с разделителем TAB. Из iCal сохраняются только занятия выбранной недели, время и аудитории, без имен преподавателей. Проверьте группу и неделю по источнику.</p><textarea name="entries" required maxlength="48000" placeholder="1&#9;09:00&#9;10:30&#9;Название занятия&#9;Аудитория"></textarea></label><label><input type="checkbox" name="confirmed" required>Подтверждаю полноту недели</label><button class="btn" type="submit">Импортировать</button></form>');
+ showDialog('Импорт расписания','<form class="form" id="import-timetable"><p class="small">Сверьте полную неделю с <a href="https://www.asu.ru/timetable/students/" target="_blank" rel="noopener noreferrer">официальным расписанием АлтГУ</a>. Время кампуса Asia/Barnaul. Повторный импорт заменяет активные занятия выбранной группы и недели. Не вводите имена или контакты.</p><label>Группа<input class="input-full" name="group" maxlength="80" required></label><label>Понедельник недели<input class="input-full" name="week" type="date" required></label><label>Ссылка на группу АлтГУ (необязательно)<input class="input-full" name="source" type="url" maxlength="200" placeholder="https://www.asu.ru/timetable/students/…"></label><button class="ghost" type="button" data-action="preview-timetable">Получить из АлтГУ</button><p class="small muted" id="timetable-status" role="status">Получение не меняет сохраненное расписание.</p><label>Занятия из парсера или вручную (день, начало, конец, название, аудитория)<p class="small muted">Вставьте содержимое официального файла iCal (кнопка Экспорт в iCal на странице группы), полную таблицу Markdown с заголовками День | Начало | Конец | Название | Аудитория или строки с разделителем TAB. Из iCal сохраняются только занятия выбранной недели, время и аудитории, без имен преподавателей. Проверьте группу и неделю по источнику.</p><textarea name="entries" required maxlength="48000" placeholder="1&#9;09:00&#9;10:30&#9;Название занятия&#9;Аудитория"></textarea></label><label><input type="checkbox" name="confirmed" required>Подтверждаю полноту недели</label><button class="btn" type="submit">Импортировать</button></form>');
 }
 async function eventReminders(after=null){
  const page=await call('work/event-reminders',{after,pageSize:20});
@@ -368,6 +368,21 @@ document.addEventListener('click',e=>{
   if(route==='calendar'&&(a==='lesson-first'||a==='lesson-next')){lessonCursor=a==='lesson-next'?lessonRows.at(-1)?.id:null;await load();return}
   if(route==='calendar'&&a==='lesson-detail'){const r=lessonRows.find(x=>x.id===b.dataset.id);if(r)showDialog(r.title,'<p>'+esc(niceDate(r.starts_at))+' · '+esc(niceDate(r.ends_at))+'</p><p>'+esc(r.location)+'</p><p class="small">'+esc(r.group_name)+'</p><p class="small">Источник: расписание АлтГУ, проверенный ручной импорт.</p>');return}
   if(route==='calendar'&&a==='import-timetable'){if(canPublishEvent())timetableImport();return}
+  if(route==='calendar'&&a==='preview-timetable'){
+   const f=$('#import-timetable'),status=$('#timetable-status');
+   if(!f||!canPublishEvent())return;
+   const group=f.elements.group.value.trim(),week=f.elements.week.value,source=f.elements.source.value.trim();
+   f.elements.confirmed.checked=false;
+   if(!group||!week||!source){status.textContent='Укажите группу, понедельник и ссылку на расписание.';return}
+   status.textContent='Получаем официальное расписание…';
+   try{
+    const preview=await call('work/preview-timetable',{group,week,source});
+    if(preview.group!==group||preview.week!==week||!Array.isArray(preview.entries)||!preview.entries.length)throw Error('Invalid preview');
+    f.elements.entries.value=preview.entries.map(r=>[r.day,r.start,r.end,r.title,r.location].join('\t')).join('\n');
+    status.textContent='Получено занятий '+preview.entries.length+'. Сверьте неделю, затем подтвердите импорт.';
+   }catch(e){if([401,403].includes(e.status))throw e;status.textContent=e.code==='timetable_source_disabled'?'Автополучение не настроено. Можно вставить официальный iCal вручную.':'Не удалось получить корректное расписание. Сохраненные данные не изменены.'}
+   return;
+  }
   if(route==='calendar'&&a==='event-detail'){
    const id=b.dataset.id, page=await call('work/event-detail',{eventId:id});
    if(!Array.isArray(page))throw Error('Invalid event detail');

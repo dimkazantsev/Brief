@@ -645,6 +645,11 @@ async function exercise(origin, provider) {
     sql("insert into brief.member_details(org_id,user_id,group_name) values ('"+orgId+"','"+studentId+"','QA group') on conflict(org_id,user_id) do update set group_name=excluded.group_name;",'synthetic timetable group');
     const lesson={day:1,start:'09:00',end:'10:30',title:'QA lesson',location:'QA room'};
     const timetable={orgId,group:'QA group',week:'2026-12-14',entries:[lesson]};
+    const previewRequest={orgId,group:'QA group',week:'2026-12-14',source:'https://www.asu.ru/timetable/students/7/2129441724/'};
+    await student('work/preview-timetable',previewRequest,403);
+    await owner('work/preview-timetable',previewRequest,503);
+    await owner('work/preview-timetable',{...previewRequest,source:'https://example.invalid/'},400);
+    await owner('work/preview-timetable',{...previewRequest,week:'2026-12-15'},400);
     await student('work/import-timetable',timetable,403);
     await owner('work/import-timetable',{...timetable,entries:[lesson,lesson]},400);
     await owner('work/import-timetable',{...timetable,week:'2026-12-15'},400);
