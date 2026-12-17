@@ -59,7 +59,17 @@ fn sql_endpoint(dsn: &str, auth: &Url) -> Result<Url, &'static str> {
 }
 
 fn route(path: &str) -> Option<(&str, &'static str)> {
-    let route = path.strip_prefix("/api/work/")?;
+    let route = match path {
+        "/api/access/context" => "calendar-context",
+        "/api/access/members" => "announcement-recipients",
+        _ => {
+            let name = path.strip_prefix("/api/work/")?;
+            if matches!(name, "calendar-context" | "announcement-recipients") {
+                return None;
+            }
+            name
+        }
+    };
     match route {
         "calendar" | "timetable" | "events" | "announcements" => Some((route, READ)),
         "create-event"
@@ -69,7 +79,9 @@ fn route(path: &str) -> Option<(&str, &'static str)> {
         | "withdraw-event"
         | "create-announcement"
         | "acknowledge-announcement" => Some((route, WRITE)),
-        "event-detail"
+        "calendar-context"
+        | "announcement-recipients"
+        | "event-detail"
         | "announcement-detail"
         | "export-event"
         | "event-participants"
@@ -94,6 +106,24 @@ fn query(path: &str, body: &Value, user: Uuid, session: Uuid, org: Uuid) -> Opti
     let (route, statement) = route(path)?;
     if body.get("orgId")?.as_str()? != org.to_string() || user.is_nil() || session.is_nil() {
         return None;
+    }
+    if matches!(route, "calendar-context" | "announcement-recipients") {
+        let data = if route == "calendar-context" {
+            json!({})
+        } else {
+            if body.get("state")?.as_str()? != "active" {
+                return None;
+            }
+            let size = body.get("pageSize")?.as_u64()?;
+            if !(1..=40).contains(&size) || !super::access::cursor(body) {
+                return None;
+            }
+            json!({"page_size":size,"after_id":body["after"]})
+        };
+        let payload = serde_json::to_string(&data).ok()?;
+        return Some(
+            json!({"query":EXTRA,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}),
+        );
     }
     let (rpc, mut data) = projects::payload(path, body)?;
     if statement != READ {
@@ -449,6 +479,26 @@ mod tests {
         let payload: Value = serde_json::from_str(write["params"][4].as_str().unwrap()).unwrap();
         assert_eq!(payload["expected"], 1);
         assert!(payload.get("o").is_none());
+    }
+
+    #[test]
+    fn calendar_browser_context_and_minimal_recipient_query() {
+        let u = Uuid::from_u128(1);
+        let s = Uuid::from_u128(2);
+        let o = Uuid::from_u128(3);
+        let mut body = json!({"orgId":o.to_string(),"state":"active","pageSize":40});
+        let context = query("/api/access/context", &body, u, s, o).unwrap();
+        assert_eq!(context["params"][3], "calendar-context");
+        let recipients = query("/api/access/members", &body, u, s, o).unwrap();
+        assert_eq!(recipients["params"][3], "announcement-recipients");
+        assert_eq!(recipients["query"], EXTRA);
+        body["pageSize"] = json!(41);
+        assert!(query("/api/access/members", &body, u, s, o).is_none());
+        body["pageSize"] = json!(40);
+        body["state"] = json!("pending");
+        assert!(query("/api/access/members", &body, u, s, o).is_none());
+        assert!(!supported("/api/access/register"));
+        assert!(!supported("/api/work/calendar-context"));
     }
 
     #[test]

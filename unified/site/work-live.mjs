@@ -5,6 +5,7 @@ import {calendarWeek,civilDate,wallDate,localValue,validZone} from './calendar-z
 const $=s=>document.querySelector(s);
 const workspace=$('#root');
 const available=new Set(['home','projects','tasks','calendar','announcements']);
+let neonCalendarOnly=false;
 const navigation=()=>navs.map(([label,r,icon])=>navigationButton(label,r,icon,'home',!available.has(r))).join('');
 workspace.innerHTML=`<header class="top"><div class="top-inner"><button class="logo" data-route="home" aria-label="БРИФ, главная">${brand}</button><nav class="nav" aria-label="Основные разделы">${navigation()}</nav><div class="tools"><a class="ghost" href="/registration.html">${I('user')}<span>Аккаунт</span></a></div></div></header><main class="wrap"><div class="crumb"><span>БРИФ / Рабочее пространство</span><span class="right" id="connection" role="status">Подключение</span></div><div id="work" aria-busy="true"><p>Проверяем сессию…</p></div><footer class="footer"><span>БРИФ · Университетское пространство</span><span>Изолированный синтетический стенд</span></footer></main><nav class="mobile-nav" aria-label="Мобильные разделы">${navigation()}</nav>`;
 const root=$('#work'), modal=$('#modal');
@@ -46,7 +47,8 @@ const inputDate=v=>wallDate(v,selectedZone());
 function fail(e){
  if(e.status===401||e.status===403){
    rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];reminderPage=null;recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();chosenNames.clear();candidateQuery='';modalOrigin=null;pendingFocus=null;selected=null;selectedProject=null;dialogTask=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
-   root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
+   if(neonCalendarOnly)showNeonLogin('Сессия или доступ недействительны.');
+   else root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else if(e.code==='creation_conflict')notice('Этот идентификатор уже использован. Проверьте существующую запись перед созданием новой.');
  else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -116,6 +118,10 @@ function render(){
  root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>'+esc(route==='tasks'&&selectedProject?selectedProject.title:route==='projects'?'Проекты по направлениям и ход выполнения поручений.':'Сроки, исполнители и текущий статус поручений.')+'</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div>'+(route==='tasks'?taskControls():directionControls())+(route==='tasks'&&taskView==='board'?board():'<section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section>')+'<div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
 }
 function renderHome(){
+ if(neonCalendarOnly){
+  root.innerHTML='<div class="page-head"><div><div class="eyebrow">ЛИЧНАЯ ПОВЕСТКА</div><h1>Мой день</h1><p>Календарь, консультации и объявления.</p></div></div><section class="panel panel-pad"><h2>Сегодня</h2><div class="actions"><button class="ghost" data-route="calendar">Календарь</button><button class="ghost" data-route="announcements">Объявления</button><button class="ghost" data-action="event-reminders">Напоминания</button></div></section>';
+  return;
+ }
  const unfinished=rows.filter(r=>!['done','declined','cancelled'].includes(r.state));
  const next=unfinished.find(r=>r.performers.some(p=>p.id===context.userId&&['assigned','in_progress'].includes(p.state)))||unfinished[0];
  const done=rows.filter(r=>r.state==='done').length;
@@ -213,6 +219,9 @@ async function loadPage(){
   const [tasks,events,lessons]=await Promise.all([call('work/calendar',args),call('work/events',{start:args.start,end:args.end,after:eventCursor,pageSize:20}),call('work/timetable',{start:args.start,end:args.end,after:lessonCursor,pageSize:20})]);
   if(!Array.isArray(tasks)||!Array.isArray(events)||!Array.isArray(lessons))throw Error('Invalid calendar page');
   rows=tasks;eventRows=events;lessonRows=lessons;render();return;
+ }
+ if(route==='home'&&neonCalendarOnly){
+  rows=[];reminderPage=await call('work/event-reminders',{pageSize:3});render();return;
  }
  if(route==='home'){
   const [tasks,reminders]=await Promise.all([call('work/tasks',{mine:true,pageSize:10}),call('work/event-reminders',{pageSize:3}).catch(e=>{if([401,403].includes(e.status))throw e;return null})]);
@@ -462,6 +471,11 @@ document.addEventListener('click',e=>{
   if(a==='project'){selectedProject=rows.find(r=>r.id===b.dataset.id)||null;if(!selectedProject)return;route='tasks';selected=b.dataset.id;cursor=null;taskFilter=null;mineOnly=false;reviewOnly=false;await load();return}
   if(a==='detail'){
     const taskId=b.dataset.id;
+    if(neonCalendarOnly&&route==='calendar'){
+     const row=rows.find(r=>r.id===taskId);
+     if(row)showDialog(row.title,'<p>'+esc(niceDate(row.due_at))+'</p>'+badge(row.state));
+     return;
+    }
     // A different session may have returned or approved this task since the list loaded.
     // Read exactly one authorized record on open; do not poll or trust the cached version.
     const page=await call('work/task-detail',{taskId});
@@ -554,14 +568,45 @@ document.addEventListener('submit',e=>{
   modal.close();cursor=null;await load();notice('Создание подтверждено сервером');
  });
 });
-try {
- const config=await request('config');
- // This build has no production mode. No query parameter enables it.
- if(location.hostname!=='127.0.0.1'||location.protocol!=='https:'||config.environment!=='synthetic-loopback'||config.registrationEnabled!==true)throw Error('Not a synthetic integration environment');
- orgId=config.organizationId;
+function showNeonLogin(message='Войдите под согласованной тестовой учетной записью.'){
+ root.setAttribute('aria-busy','false');
+ root.innerHTML='<section class="panel panel-pad"><h1>Вход в БРИФ</h1><p role="status">'+esc(message)+'</p><form class="form" id="neon-login"><label>Электронная почта<input class="input-full" name="email" type="email" autocomplete="username" required maxlength="254"></label><label>Пароль<input class="input-full" name="password" type="password" autocomplete="current-password" required maxlength="128"></label><button class="btn" type="submit">Войти</button></form></section>';
+}
+async function connectWorkspace(){
  const session=await request('auth/session');
  context=await call('access/context');
  if(session.id!==context.userId||!active())throw Object.assign(Error('Access denied'),{status:403});
  preferredZone=(await call('work/get-timezone')).zone;
  await load();$('#connection').textContent='Сервер подключен';
-} catch(e){root.setAttribute('aria-busy','false');root.innerHTML='<p class="empty">Подключение недоступно. <a href="/registration.html">Войти</a></p>';$('#connection').textContent='Сервер недоступен';}
+}
+root.addEventListener('submit',async e=>{
+ const f=e.target;if(!neonCalendarOnly||f.id!=='neon-login')return;
+ e.preventDefault();if(busy)return;
+ const data=new FormData(f);busy=true;f.querySelector('button').disabled=true;
+ try{
+  await request('auth/login',{email:String(data.get('email')||'').trim(),password:String(data.get('password')||'')});
+  f.reset();route='home';await connectWorkspace();
+ }catch{context=null;showNeonLogin('Вход или доступ не подтвержден.');}
+ finally{busy=false;root.setAttribute('aria-busy','false');if(f.isConnected)f.querySelector('button').disabled=false;}
+});
+try {
+ const config=await request('config');
+ // This build has no production mode. No query parameter enables it.
+ if(location.hostname!=='127.0.0.1'||location.protocol!=='https:')throw Error('Not a loopback integration environment');
+ neonCalendarOnly=config.environment==='neon-identity-qa'&&config.registrationEnabled===false&&config.authEngine==='neon-session-check'&&config.workBackend==='neon-qa-configured';
+ if(!neonCalendarOnly&&(config.environment!=='synthetic-loopback'||config.registrationEnabled!==true))throw Error('Not a synthetic integration environment');
+ orgId=config.organizationId;
+ if(neonCalendarOnly){
+  available.delete('projects');available.delete('tasks');
+  for(const b of document.querySelectorAll('nav [data-route]'))b.disabled=!available.has(b.dataset.route);
+  const account=document.querySelector('.tools a');
+  account.href='/workspace/';account.textContent='Выйти';
+  account.addEventListener('click',async e=>{
+   e.preventDefault();if(busy)return;
+   busy=true;
+   try{await request('auth/logout',{});}catch{/* Server clears the cookie on provider failure. */}
+   finally{location.reload();}
+  });
+ }
+ await connectWorkspace();
+} catch(e){root.setAttribute('aria-busy','false');if(neonCalendarOnly)showNeonLogin();else root.innerHTML='<p class="empty">Подключение недоступно. <a href="/registration.html">Войти</a></p>';$('#connection').textContent='Сервер недоступен';}

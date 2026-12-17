@@ -116,3 +116,5 @@ end $$;
 \ir 040_neon_source_test.sql
 
 \ir 037_neon_runtime_test.sql
+
+\ir 041_neon_calendar_browser_test.sql
