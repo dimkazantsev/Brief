@@ -66,7 +66,7 @@ export async function browsers({dir, origin, port, running, check}) {
     const response = await fetch(local + path, {method, body: JSON.stringify(body),
       headers: {'Content-Type': 'application/json'}, signal: AbortSignal.timeout(30000)});
     const {value} = await response.json();
-    check(response.ok, 'Browser step failed: ' + label + ' HTTP ' + response.status);
+    check(response.ok, 'Browser step failed: ' + label + ' HTTP ' + response.status + (value?.error ? ' (' + value.error + ')' : ''));
     return value;
   }
 
@@ -202,7 +202,9 @@ export async function browsers({dir, origin, port, running, check}) {
       async workAnnouncement(title) {
         await workNav('home');
         await workReady();
-        await button('Объявления');
+        const entry=await element("//*[@id='work']//button[@data-route='announcements' and not(@disabled)]",'announcement entry');
+        await run('/execute/sync',{script:"document.querySelector('#work button[data-route=announcements]').scrollIntoView({block:'center',inline:'nearest'});",args:[]},'center announcement entry above fixed mobile navigation');
+        await run(entry+'/click',{},'open announcements');
         await workReady();
         await run(await element("//button[@data-action='announcement-detail'][.//strong[.='"+title+"']]",'announcement')+'/click',{},'announcement');
         await see('QA notice body');
