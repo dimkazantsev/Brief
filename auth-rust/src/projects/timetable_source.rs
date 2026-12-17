@@ -153,6 +153,39 @@ async fn bounded_body(mut response: HttpResponse, limit: usize) -> Option<Vec<u8
     Some(bytes)
 }
 
+async fn calendar_body(response: HttpResponse) -> Option<String> {
+    if !calendar_type(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)?
+            .to_str()
+            .ok()?,
+    ) {
+        return None;
+    }
+    String::from_utf8(bounded_body(response, MAX_ICS).await?).ok()
+}
+
+// The synthetic gateway is already restricted to loopback TLS and a disposable
+// identity provider. This path never sends identity headers or reaches AltSU.
+async fn synthetic_load(provider: &Provider, url: &str) -> Option<String> {
+    if env::var("BRIEF_AUTH_MODE").as_deref() != Ok("integration")
+        || env::var("BRIEF_SYNTHETIC_ONLY").as_deref() != Ok("true")
+        || env::var_os("VERCEL").is_some()
+        || provider.url.host_str() != Some("127.0.0.1")
+        || url != format!("{BASE}7/1/?file=1.ics")
+    {
+        return None;
+    }
+    let response = provider
+        .client
+        .get(provider.url.join("/qa/timetable.ics").ok()?)
+        .send()
+        .await
+        .ok()?;
+    calendar_body(response).await
+}
+
 async fn load(url: &str, mode: &str) -> Option<String> {
     let client = Client::builder()
         .https_only(true)
@@ -169,16 +202,7 @@ async fn load(url: &str, mode: &str) -> Option<String> {
             .send()
             .await
             .ok()?;
-        if !calendar_type(
-            response
-                .headers()
-                .get(header::CONTENT_TYPE)?
-                .to_str()
-                .ok()?,
-        ) {
-            return None;
-        }
-        String::from_utf8(bounded_body(response, MAX_ICS).await?).ok()
+        calendar_body(response).await
     } else if mode == "apify" {
         // Explicit opt-in only: the provider can bill a successful fetch.
         let key = env::var("BRIEF_APIFY_TOKEN").ok()?;
@@ -232,7 +256,7 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
         return error(403, "operation_denied");
     }
     let mode = env::var("BRIEF_TIMETABLE_SOURCE").unwrap_or_default();
-    if !matches!(mode.as_str(), "direct" | "apify") {
+    if !matches!(mode.as_str(), "direct" | "apify" | "synthetic") {
         return error(503, "timetable_source_disabled");
     }
     if let Some(data) = CACHE
@@ -245,7 +269,12 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
     let Ok(_permit) = FETCH_PERMIT.try_acquire() else {
         return error(429, "try_later");
     };
-    let Some(raw) = load(&url, &mode).await else {
+    let raw = if mode == "synthetic" {
+        synthetic_load(provider, &url).await
+    } else {
+        load(&url, &mode).await
+    };
+    let Some(raw) = raw else {
         return error(502, "timetable_source_unavailable");
     };
     let Some(data) = preview_rows(&raw, group, week) else {

@@ -20,6 +20,19 @@ const authPassword = password(), restPassword = password(), signingKey = passwor
 const orgId = randomUUID();
 const running = [], listeners = [];
 const mail = [];
+let timetableSourceStatus = 200;
+let timetableRequests = 0;
+const syntheticCalendar = [
+  'BEGIN:VCALENDAR','PRODID:-//Altai State University//Timetable Calendar//RU',
+  'VERSION:2.0','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:Группа QA group, АлтГУ',
+  'X-WR-TIMEZONE:Asia/Krasnoyarsk','BEGIN:VTIMEZONE','TZID:Asia/Krasnoyarsk',
+  'X-LIC-LOCATION:Asia/Krasnoyarsk','BEGIN:STANDARD','TZOFFSETFROM:+0700',
+  'TZOFFSETTO:+0700','TZNAME:KRAST','DTSTART:19700101T000000','END:STANDARD','END:VTIMEZONE',
+  'BEGIN:VEVENT','DTSTART;TZID=Asia/Krasnoyarsk:20261214T090000',
+  'DTEND;TZID=Asia/Krasnoyarsk:20261214T103000','UID:QA-1','DESCRIPTION:QA private label',
+  'LOCATION:QA room','STATUS:CONFIRMED','SUMMARY:09:00 QA lesson (QA room)',
+  'END:VEVENT','END:VCALENDAR'
+].join('\r\n')+'\r\n';
 const tls = {key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem'))};
 const databaseUrl = (user, secret) => 'postgresql://' + user + ':' + secret +
   '@' + host + ':' + pgPort + '/' + database + '?sslmode=disable';
@@ -129,6 +142,12 @@ function receiveMail(socket) {
 // Supabase-compatible gateway paths over an ephemeral, locally trusted TLS certificate.
 function gateway(authPort, restPort) {
   return httpsServer(tls, (req, res) => {
+    if(req.url==='/qa/timetable.ics'&&req.method==='GET'){
+      timetableRequests++;
+      if(req.headers.authorization||req.headers.apikey||req.headers.cookie)return res.writeHead(403).end();
+      if(timetableSourceStatus!==200)return res.writeHead(timetableSourceStatus,{'content-type':'text/html'}).end('404 Not Found');
+      return res.writeHead(200,{'content-type':'text/calendar; charset=utf-8'}).end(syntheticCalendar);
+    }
     const auth = req.url.startsWith('/auth/v1/');
     if (!auth && !req.url.startsWith('/rest/v1/rpc/')) return res.writeHead(404).end();
     const upstream = request({
@@ -645,15 +664,21 @@ async function exercise(origin, provider) {
     sql("insert into brief.member_details(org_id,user_id,group_name) values ('"+orgId+"','"+studentId+"','QA group') on conflict(org_id,user_id) do update set group_name=excluded.group_name;",'synthetic timetable group');
     const lesson={day:1,start:'09:00',end:'10:30',title:'QA lesson',location:'QA room'};
     const timetable={orgId,group:'QA group',week:'2026-12-14',entries:[lesson]};
-    const previewRequest={orgId,group:'QA group',week:'2026-12-14',source:'https://www.asu.ru/timetable/students/7/2129441724/'};
+    const previewRequest={orgId,group:'QA group',week:'2026-12-14',source:'https://www.asu.ru/timetable/students/7/1/'};
+    const beforePreview=timetableRequests;
     await student('work/preview-timetable',previewRequest,403);
-    await owner('work/preview-timetable',previewRequest,503);
+    check(timetableRequests===beforePreview,'Forbidden preview contacted source');
+    const preview=(await owner('work/preview-timetable',previewRequest)).result;
+    check(timetableRequests===beforePreview+1,'Rust did not fetch loopback calendar');
+    check(preview.entries.length===1&&Object.keys(lesson).every(k=>preview.entries[0][k]===lesson[k]),'Parsed source preview mismatch');
+    check(!JSON.stringify(preview).includes('QA private label'),'Source description leaked');
+    await owner('work/preview-timetable',{...previewRequest,group:'Another group'},422);
     await owner('work/preview-timetable',{...previewRequest,source:'https://example.invalid/'},400);
     await owner('work/preview-timetable',{...previewRequest,week:'2026-12-15'},400);
     await student('work/import-timetable',timetable,403);
     await owner('work/import-timetable',{...timetable,entries:[lesson,lesson]},400);
     await owner('work/import-timetable',{...timetable,week:'2026-12-15'},400);
-    check((await owner('work/import-timetable',timetable)).result.activated===1,'Timetable imported');
+    check((await owner('work/import-timetable',{...timetable,entries:preview.entries})).result.activated===1,'Timetable imported from preview');
     check((await owner('work/import-timetable',timetable)).result.activated===0,'Timetable replay');
     const trange={orgId,start:'2026-12-13T17:00:00Z',end:'2026-12-20T17:00:00Z'};
     const lessons=(await student('work/timetable',trange)).result;
@@ -673,7 +698,11 @@ async function exercise(origin, provider) {
       await owner('work/import-timetable',{...extracted,table:invalid},400);
     }
     await owner('work/import-timetable',{...extracted,confirmed:false},400);
+    timetableSourceStatus=404;
+    await owner('work/preview-timetable',previewRequest,502);
+    timetableSourceStatus=200;
     const preserved=(await student('work/timetable',trange)).result;
+    console.log('PASS synthetic TLS calendar source, preview, role isolation, import and upstream 404 preservation');
     check(preserved.length===1&&preserved[0].location==='QA updated room','Failed extraction preserved last good week');
     console.log('PASS Rust extracted table import, rejected error page and partial parse, retained last good snapshot');
     console.log('PASS timetable import, campus timezone, group isolation, replay and replacement');
@@ -817,6 +846,7 @@ async function run() {
       PORT:String(rustPort), BRIEF_AUTH_MODE:'integration', BRIEF_SYNTHETIC_ONLY:'true',
       BRIEF_AUTH_URL:provider, BRIEF_ORIGIN:origin, BRIEF_ORG_ID:orgId,
       BRIEF_AUTH_CA_FILE:join(dir,'ca.pem'), BRIEF_AUTH_PUBLIC_KEY:'local-gateway',
+      BRIEF_TIMETABLE_SOURCE:'synthetic',
     },rustPort,'/api/config');
     const base = 'http://127.0.0.1:'+rustPort;
     const cfg = await (await fetch(base+'/api/config')).json();
