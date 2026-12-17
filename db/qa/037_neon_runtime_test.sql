@@ -15,6 +15,7 @@ grant connect on database brief_qa to brief_rust04a_runtime;
 grant usage on schema brief to brief_rust04a_runtime;
 grant execute on function brief.neon_work_read(uuid,uuid,uuid,text,timestamptz,timestamptz,uuid,integer) to brief_rust04a_runtime;
 grant execute on function brief.neon_work_write(uuid,uuid,uuid,text,jsonb) to brief_rust04a_runtime;
+grant execute on function brief.neon_work_extra(uuid,uuid,uuid,text,jsonb) to brief_rust04a_runtime;
 
 do $test$
 declare
@@ -36,7 +37,7 @@ begin
     raise exception 'runtime role isolation failure';
   end if;
   if (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-      where n.nspname='brief' and has_function_privilege(runtime,p.oid,'EXECUTE'))<>2
+      where n.nspname='brief' and has_function_privilege(runtime,p.oid,'EXECUTE'))<>3
      or has_function_privilege(runtime,'brief.neon_project_identity(uuid)','EXECUTE') then
     raise exception 'unexpected runtime function privilege';
   end if;
@@ -69,6 +70,10 @@ begin
   result:=brief.neon_work_read(u,s,o,'announcements',null,null,null,20);
   if not exists(select from jsonb_array_elements(result) r where r->>'id'=a::text and r->>'acknowledged_at' is not null) then
     raise exception 'runtime receipt read failed';
+  end if;
+  result:=brief.neon_work_extra(u,s,o,'event-detail',jsonb_build_object('e',e));
+  if jsonb_array_length(result)<>1 or result->0->>'id' is distinct from e::text then
+    raise exception 'runtime detail read failed';
   end if;
   begin
     perform brief.neon_project_identity(u);

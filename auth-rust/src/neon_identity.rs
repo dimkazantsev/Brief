@@ -177,9 +177,14 @@ impl IdentityClient {
             let Some(token) = session_cookie(headers) else {
                 return error(401, "session_required");
             };
+            let limit = if path == "/api/work/import-timetable" {
+                64 * 1024
+            } else {
+                16 * 1024
+            };
             let bytes = match tokio::time::timeout(
                 Duration::from_secs(5),
-                axum::body::to_bytes(body, 16 * 1024),
+                axum::body::to_bytes(body, limit),
             )
             .await
             {

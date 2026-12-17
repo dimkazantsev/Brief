@@ -104,6 +104,8 @@ end $$;
 
 \ir 036_neon_work_write_test.sql
 
+\ir 038_neon_extra_test.sql
+
 \ir 037_neon_runtime_test.sql
 
-\ir 038_neon_extra_test.sql
+\ir 039_neon_timetable_test.sql

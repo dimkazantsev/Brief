@@ -15,6 +15,8 @@ const WRITE: &str =
     "select brief.neon_work_write($1::uuid,$2::uuid,$3::uuid,$4::text,$5::jsonb)::text";
 const EXTRA: &str =
     "select brief.neon_work_extra($1::uuid,$2::uuid,$3::uuid,$4::text,$5::jsonb)::text";
+const TIMETABLE: &str =
+    "select brief.neon_timetable($1::uuid,$2::uuid,$3::uuid,$4::text,$5::jsonb)::text";
 
 #[derive(Clone)]
 pub(super) struct WorkClient {
@@ -79,6 +81,7 @@ fn route(path: &str) -> Option<(&str, &'static str)> {
         | "acknowledge-reminder"
         | "get-timezone"
         | "set-timezone" => Some((route, EXTRA)),
+        "import-timetable" => Some((route, TIMETABLE)),
         _ => None,
     }
 }
@@ -100,7 +103,12 @@ fn query(path: &str, body: &Value, user: Uuid, session: Uuid, org: Uuid) -> Opti
         }
         data.as_object_mut()?.remove("o");
         let payload = serde_json::to_string(&data).ok()?;
-        if payload.len() > 16 * 1024 {
+        let limit = if statement == TIMETABLE {
+            64 * 1024
+        } else {
+            16 * 1024
+        };
+        if payload.len() > limit {
             return None;
         }
         Some(
@@ -139,6 +147,7 @@ fn denied(path: &str, status: u16, code: &str) -> Response {
         {
             error(409, "creation_conflict")
         }
+        "40001" if path == "/api/work/import-timetable" => error(409, "timetable_changed"),
         "40001" => error(409, "stale_version"),
         "23514" if path == "/api/work/signup-event" => error(409, "event_full"),
         _ if status == 429 => error(429, "try_later"),
@@ -322,6 +331,23 @@ mod tests {
         }
         assert!(query("/api/work/set-timezone", &body, u, s, o).is_none());
         assert!(!supported("/api/work/preview-timetable"));
+    }
+
+    #[test]
+    fn timetable_import_uses_validated_parameters() {
+        let u = Uuid::from_u128(1);
+        let s = Uuid::from_u128(2);
+        let o = Uuid::from_u128(3);
+        let mut body = json!({"orgId":o.to_string(),"group":"QA","week":"2026-12-14",
+            "entries":[{"day":1,"start":"09:00","end":"10:00","title":"QA lesson","location":"QA room"}],
+            "confirmed":true,"expectedRevision":"a".repeat(64)});
+        let q = query("/api/work/import-timetable", &body, u, s, o).unwrap();
+        assert_eq!(q["query"], TIMETABLE);
+        let payload: Value = serde_json::from_str(q["params"][4].as_str().unwrap()).unwrap();
+        assert_eq!(payload["expected"], "a".repeat(64));
+        assert!(payload.get("o").is_none());
+        body["confirmed"] = json!(false);
+        assert!(query("/api/work/import-timetable", &body, u, s, o).is_none());
     }
 
     #[test]
