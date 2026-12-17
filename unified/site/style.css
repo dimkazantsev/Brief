@@ -49,3 +49,9 @@ body{min-height:100dvh}.labbar{display:none!important}.top{position:sticky;top:0
  #work .work-task-row .work-task-due{grid-column:1;grid-row:2}
  #work .work-task-row .pill{grid-column:2;grid-row:1 / span 2}
 }
+
+/* Connected workspace: keep focused and scrolled controls clear of fixed navigation. */
+html.connected-work-page{scroll-padding-top:88px;scroll-padding-bottom:24px}
+.connected-work #work button{scroll-margin-block:8px}
+html.connected-work-page #notice{pointer-events:none}
+@media(max-width:760px){html.connected-work-page{scroll-padding-top:76px;scroll-padding-bottom:calc(76px + env(safe-area-inset-bottom))}}

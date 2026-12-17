@@ -8,6 +8,8 @@ const available=new Set(['home','projects','tasks','calendar','announcements']);
 const navigation=()=>navs.map(([label,r,icon])=>navigationButton(label,r,icon,'home',!available.has(r))).join('');
 workspace.innerHTML=`<header class="top"><div class="top-inner"><button class="logo" data-route="home" aria-label="БРИФ, главная">${brand}</button><nav class="nav" aria-label="Основные разделы">${navigation()}</nav><div class="tools"><a class="ghost" href="/registration.html">${I('user')}<span>Аккаунт</span></a></div></div></header><main class="wrap"><div class="crumb"><span>БРИФ / Рабочее пространство</span><span class="right" id="connection" role="status">Подключение</span></div><div id="work" aria-busy="true"><p>Проверяем сессию…</p></div><footer class="footer"><span>БРИФ · Университетское пространство</span><span>Изолированный синтетический стенд</span></footer></main><nav class="mobile-nav" aria-label="Мобильные разделы">${navigation()}</nav>`;
 const root=$('#work'), modal=$('#modal');
+workspace.classList.add('connected-work');
+document.documentElement.classList.add('connected-work-page');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const states={assigned:'Назначена',in_progress:'В работе',review:'На проверке',done:'Выполнена',declined:'Отказ',cancelled:'Отменена'};
 const label=s=>states[s]||'Неизвестный статус';
@@ -406,7 +408,12 @@ function finishDialog(){
  const target=origin?.element?.isConnected&&!origin.element.disabled?origin.element:
   [...root.querySelectorAll('button')].find(b=>!b.disabled&&b.dataset.action===origin?.action&&b.dataset.id===origin?.id);
  const fallback=root.querySelector('h1');
- if(target)target.focus({preventScroll:true});else if(fallback){fallback.tabIndex=-1;fallback.focus({preventScroll:true})}
+ if(target){
+  target.focus({preventScroll:true});
+  const bounds=target.getBoundingClientRect(),top=$('.top').getBoundingClientRect().bottom;
+  const nav=$('.mobile-nav'),bottom=getComputedStyle(nav).display==='none'?innerHeight:nav.getBoundingClientRect().top;
+  if(bounds.top<top||bounds.bottom>bottom)target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+ }else if(fallback){fallback.tabIndex=-1;fallback.focus({preventScroll:true});fallback.scrollIntoView({block:'center',behavior:'instant'})}
 }
 function dismissDialog(){modal.close();finishDialog()}
 modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)dismissDialog()});

@@ -326,6 +326,8 @@ export async function browsers({dir, origin, port, running, check}) {
           await delay(50);
         }
         check(restored,'Focus not restored after Escape');
+        const visible=await run('/execute/sync',{script:"const t=document.activeElement,r=t.getBoundingClientRect(),h=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!h&&(h===t||t.contains(h))",args:[]},'restored focus hit target');
+        check(visible,'Restored focus obscured by fixed interface');
         console.log('PASS task keyboard open, dialog focus and Escape return');
       },
       async workReviewQueue(title) {
@@ -338,6 +340,9 @@ export async function browsers({dir, origin, port, running, check}) {
       async workAction(title,action,state) {
         await workReady();
         const target=await element("//*[@id='work' and @aria-busy='false']//button[@data-action='detail' and not(@disabled) and normalize-space(.)='"+title+"']",'ready task '+title);
+        // WebDriver must click a real visible target, not a fixed navigation overlay.
+        const hit=await run('/execute/sync',{script:"const t=[...document.querySelectorAll('#work button[data-action=detail]')].find(b=>b.textContent.trim()===arguments[0]);t.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});const r=t.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,h=document.elementFromPoint(x,y);return {ok:!!h&&(h===t||t.contains(h)),hit:h?.tagName,cls:h?.className,y};",args:[title]},'visible task click target');
+        check(hit.ok,'Task obscured after scroll '+JSON.stringify(hit));
         await run(target+'/click',{},'open task');
         await element("//dialog[@open]//h2[@id='modal-title' and normalize-space(.)='"+title+"']",'task dialog open');
         await workReady();
