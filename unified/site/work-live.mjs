@@ -14,6 +14,7 @@ const badge=s=>'<span class="pill" data-status="'+esc(label(s))+'">'+esc(label(s
 let orgId,context,route='home',rows=[],cursor=null,busy=false,selected=null,projects=[],members=[];
 let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
 let taskFilter=null, mineOnly=false, taskView='list';
+let resultRows=[],resultTask=null;
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:body===undefined?{}:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
@@ -27,7 +28,7 @@ const nameDir=id=>context.directions?.find(d=>d.id===id)?.name||'Направл�
 const niceDate=v=>v?new Date(v).toLocaleString('ru-RU'):'Без срока';
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];projects=[];members=[];historyRows=[];chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
+   rows=[];projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?'Поручение изменено другим участником. Обновите данные перед новым действием.':'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -80,6 +81,22 @@ async function load(){
  if(!Array.isArray(rows))throw Error('Invalid page');
  render();
 }
+function detailTabs(row,activeTab){
+ return '<div class="detail-tabs">'+[['detail','О задаче'],['results','Результаты'],['history','История']].map(([a,t])=>'<button class="chip '+(a===activeTab?'active':'')+'" aria-pressed="'+(a===activeTab)+'" data-action="'+a+'" data-id="'+esc(row.id)+'">'+t+'</button>').join('')+'</div>';
+}
+function externalLink(value){
+ try{
+  const u=new URL(value);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||!value.startsWith('https://')||/[\\\\\s]/u.test(value))return '';
+  return '<p style="overflow-wrap:anywhere"><a href="'+esc(u.href)+'" target="_blank" rel="noopener noreferrer">'+esc(value)+'</a></p>';
+ }catch{return ''}
+}
+async function results(row,append=false){
+ const page=await call('work/results',{taskId:row.id,beforeVersion:append?resultRows.at(-1)?.submitted_version:null,pageSize:10});
+ if(!Array.isArray(page))throw Error('Invalid results page');
+ resultTask=row.id;resultRows=append?[...resultRows,...page]:page;
+ showDialog(row.title,detailTabs(row,'results')+'<p class="small muted">История отправленных результатов. Внешние материалы открываются отдельно и не проверяются БРИФ.</p>'+ (resultRows.map(r=>'<div class="comment"><div style="min-width:0;overflow-wrap:anywhere"><strong>'+esc(r.actor_name)+'</strong><p>'+esc(r.result_text||'Без текстового описания')+'</p>'+r.links.map(externalLink).join('')+'<small>Версия '+esc(r.submitted_version)+' · '+esc(niceDate(r.created_at))+'</small></div></div>').join('')||'<p class="empty">Результаты пока не отправлены.</p>')+(page.length===10?'<button class="ghost" data-action="more-results">Еще результаты</button>':''));
+}
 function detail(row){
  const own=row.performers.find(p=>p.id===context.userId);
  const open=!['done','declined','cancelled'].includes(row.state);
@@ -88,7 +105,7 @@ function detail(row){
  if(open&&own?.state==='in_progress')actions.push(['submit','На проверку']);
  if(open&&['assigned','in_progress'].includes(own?.state))actions.push(['decline','Отказаться']);
  if(row.can_review&&row.state==='review')actions.push(['approve','Одобрить'],['return','Вернуть']);
- showDialog(row.title,'<div class="detail-tabs"><button class="chip active" data-action="detail" data-id="'+esc(row.id)+'">О задаче</button><button class="chip" data-action="history" data-id="'+esc(row.id)+'">История</button></div>'+badge(row.state)+'<p class="detail-text">'+esc(row.description)+'</p><p class="small">'+esc(niceDate(row.due_at))+'</p><h3>Исполнители</h3>'+row.performers.map(p=>'<div class="performer-row"><strong>'+esc(p.name)+'</strong>'+badge(p.state)+(p.reason?'<small>'+esc(p.reason)+'</small>':'')+'</div>').join('')+'<div class="actions">'+actions.map(([a,t])=>'<button class="btn" data-action="transition" data-id="'+esc(row.id)+'" data-transition="'+a+'">'+t+'</button>').join('')+'</div>');
+ showDialog(row.title,detailTabs(row,'detail')+badge(row.state)+'<p class="detail-text">'+esc(row.description)+'</p><p class="small">'+esc(niceDate(row.due_at))+'</p><h3>Исполнители</h3>'+row.performers.map(p=>'<div class="performer-row"><strong>'+esc(p.name)+'</strong>'+badge(p.state)+(p.reason?'<small>'+esc(p.reason)+'</small>':'')+'</div>').join('')+'<div class="actions">'+actions.map(([a,t])=>'<button class="btn" data-action="transition" data-id="'+esc(row.id)+'" data-transition="'+a+'">'+t+'</button>').join('')+'</div>');
 }
 async function create(){
  if(!manager())return;
@@ -132,7 +149,7 @@ async function history(row,append=false){
  if(!Array.isArray(page))throw Error('Invalid history page');
  historyTask=row.id;historyRows=append?[...historyRows,...page]:page;
  const actions={'task.create':'Поручение создано','task.accept':'Принято','task.submit':'Передано на проверку','task.decline':'Отказ','task.approve':'Результат одобрен','task.return':'Возвращено на доработку'};
- showDialog(row.title,'<div class="detail-tabs"><button class="chip" data-action="detail" data-id="'+esc(row.id)+'">О задаче</button><button class="chip active" data-action="history" data-id="'+esc(row.id)+'">История</button></div>'+ (historyRows.length?historyRows.map(x=>'<div class="comment"><div><strong>'+esc(actions[x.action]||x.action)+'</strong><p>'+esc(x.actor_name)+'</p>'+(x.reason?'<p>'+esc(x.reason)+'</p>':'')+'<small>'+esc(niceDate(x.created_at))+'</small></div></div>').join(''):'<p class="empty">История пока пуста.</p>')+(page.length===20?'<button class="ghost" data-action="more-history">Еще события</button>':''));
+ showDialog(row.title,detailTabs(row,'history')+ (historyRows.length?historyRows.map(x=>'<div class="comment"><div><strong>'+esc(actions[x.action]||x.action)+'</strong><p>'+esc(x.actor_name)+'</p>'+(x.reason?'<p>'+esc(x.reason)+'</p>':'')+'<small>'+esc(niceDate(x.created_at))+'</small></div></div>').join(''):'<p class="empty">История пока пуста.</p>')+(page.length===20?'<button class="ghost" data-action="more-history">Еще события</button>':''));
 }
 document.addEventListener('change',e=>{
  const f=e.target.closest('#create-task');if(!f)return;
@@ -143,9 +160,9 @@ document.addEventListener('change',e=>{
   $('#candidate-count').textContent='Выбрано '+chosen.size+' из 30';
  }
 });
-async function mutate(taskId,action,reason){
+async function mutate(taskId,action,reason,result=null){
  const row=rows.find(r=>r.id===taskId);if(!row)return;
- try{await call('work/task-action',{taskId,action,version:row.version,reason});}
+ try{if(result){await call('work/submit-result',{taskId,version:row.version,...result})}else{await call('work/task-action',{taskId,action,version:row.version,reason})}}
  catch(e){if(e.status===409){modal.close();await load();notice('Поручение изменено другим участником. Данные обновлены. Повторите действие вручную.');return}throw e}
  await load();const updated=rows.find(r=>r.id===taskId);if(updated)detail(updated);else modal.close();
  notice('Изменение подтверждено сервером');
@@ -176,19 +193,23 @@ document.addEventListener('click',e=>{
   if(a==='create'){await create();return}
   if(a==='more-projects'&&projectAfter){await projectChoices(true);return}
   if(a==='more-candidates'&&memberAfter){await candidateChoices(true);return}
+  if(a==='results'||a==='more-results'){const row=rows.find(r=>r.id===(a==='results'?b.dataset.id:resultTask));if(row)await results(row,a==='more-results');return}
   if(a==='history'||a==='more-history'){const row=rows.find(r=>r.id===(a==='history'?b.dataset.id:historyTask));if(row)await history(row,a==='more-history');return}
   if(a==='transition'){
     const act=b.dataset.transition,id=b.dataset.id;
-    if(['return','decline'].includes(act)){
+    if(act==='submit'){
+      showDialog('Результат выполнения','<form class="form" id="submit-result" data-id="'+esc(id)+'"><label>Описание результата<textarea name="result" maxlength="2000"></textarea></label><p class="small">До трех HTTPS ссылок на материалы. Не добавляйте закрытые ссылки без разрешения.</p>'+[1,2,3].map(n=>'<label>Ссылка '+n+'<input class="input-full" name="links" type="url" maxlength="1000" placeholder="https://"></label>').join('')+'<button class="btn" type="submit">Отправить на проверку</button></form>');
+    }else if(['return','decline'].includes(act)){
       showDialog(act==='return'?'Причина возврата':'Причина отказа','<form class="form" id="reason" data-id="'+esc(id)+'" data-transition="'+esc(act)+'"><label>Причина<textarea name="reason" required maxlength="1000"></textarea></label><button class="btn" type="submit">Подтвердить</button></form>');
     }else await mutate(id,act,null);
   }
  });
 });
 document.addEventListener('submit',e=>{
- const f=e.target;if(!['create-project','create-task','reason'].includes(f.id))return;e.preventDefault();
+ const f=e.target;if(!['create-project','create-task','reason','submit-result'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
  void exclusive(async()=>{
+  if(f.id==='submit-result'){const links=data.getAll('links').map(v=>String(v).trim()).filter(Boolean);await mutate(f.dataset.id,'submit',null,{result:get('result'),links});return}
   if(f.id==='reason'){await mutate(f.dataset.id,f.dataset.transition,get('reason'));return}
   if(f.id==='create-project'){
     await call('work/create-project',{projectId:crypto.randomUUID(),directionId:get('direction'),title:get('title'),description:get('description'),due:get('due')?new Date(get('due')).toISOString().replace('.000Z','Z'):null});route='projects';

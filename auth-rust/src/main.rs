@@ -245,7 +245,7 @@ impl Provider {
         let status = response.status().as_u16();
         let limit = if path == "/rest/v1/rpc/filtered_task_page" {
             2 * 1024 * 1024
-        } else if path == "/rest/v1/rpc/project_summary_page" {
+        } else if matches!(path, "/rest/v1/rpc/project_summary_page" | "/rest/v1/rpc/task_result_page") {
             512 * 1024
         } else {
             MAX_PROVIDER
@@ -392,6 +392,8 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     // An 8000-character description can require 48000 bytes of escaped JSON.
     let body_limit = if path == "/api/work/create-task" {
         64 * 1024
+    } else if path == "/api/work/submit-result" {
+        32 * 1024
     } else {
         MAX_BODY
     };

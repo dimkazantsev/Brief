@@ -273,13 +273,23 @@ async function exercise(origin, provider) {
     await student('work/task-action',{orgId,taskId,version:1,action:'approve'},403);
     const race=await Promise.all([1,2].map(()=>student('work/task-action',{orgId,taskId,version:1,action:'accept'},[200,409])));
     check(race.filter(x=>x.result?.state==='in_progress'&&x.result.version===2).length===1 && race.filter(x=>x.error==='stale_version').length===1,'Optimistic lock race');
-    check((await student('work/task-action',{orgId,taskId,version:2,action:'submit'})).result.state==='review','Submit');
+    await owner('work/submit-result',{orgId,taskId,version:2,result:'Not assigned',links:[]},403);
+    await student('work/submit-result',{orgId,taskId,version:2,result:'Unsafe',links:['javascript:alert(1)']},400);
+    check((await student('work/submit-result',{orgId,taskId,version:2,result:'QA first result',links:['https://example.invalid/first']})).result.state==='review','Submit with result');
+    await student('work/submit-result',{orgId,taskId,version:2,result:'Stale',links:[]},409);
     await owner('work/task-action',{orgId,taskId,version:3,action:'return'},400);
     check((await owner('work/task-action',{orgId,taskId,version:3,action:'return',reason:'QA revision'})).result.state==='in_progress','Return');
     check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+taskId+"' and action='task.return' and reason='QA revision';",'return audit')==='1','Return reason not persisted');
-    await student('work/task-action',{orgId,taskId,version:4,action:'submit'});
+    await student('work/submit-result',{orgId,taskId,version:4,result:'QA revised result',links:['https://example.invalid/revised']});
     check((await owner('work/task-action',{orgId,taskId,version:5,action:'approve'})).result.state==='done','Approve');
     await student('work/task-action',{orgId,taskId,version:6,action:'accept'},400);
+    const resultPage=(await owner('work/results',{orgId,taskId,pageSize:1})).result;
+    check(resultPage.length===1&&resultPage[0].submitted_version===5&&resultPage[0].result_text==='QA revised result'&&resultPage[0].links[0]==='https://example.invalid/revised','Revised result');
+    const previousResult=(await student('work/results',{orgId,taskId,pageSize:1,beforeVersion:5})).result;
+    check(previousResult.length===1&&previousResult[0].submitted_version===3&&previousResult[0].result_text==='QA first result','Immutable previous result');
+    await student('work/results',{orgId,taskId:randomUUID()},403);
+    check(sql("select count(*) from brief.task_submissions where org_id='"+orgId+"' and task_id='"+taskId+"';",'result snapshots')==='2','Unexpected submission count');
+    console.log('PASS atomic submission, version conflict, HTTPS links, revision history and visibility');
     // The owner also has a synthetic membership, purely to exercise two independent performers.
     sql("insert into brief.members(org_id,user_id,role,state,display_name) values ('"+orgId+"','"+ownerId+"','student','active','QA owner member');",'assignee fixture');
     await owner('work/create-task',{orgId,projectId,taskId:secondTask,title:'QA multi',assignees:[studentId,ownerId]});
@@ -303,6 +313,7 @@ async function exercise(origin, provider) {
     check(full.visible_tasks===4&&full.visible_done===2&&full.progress===50,'Owner progress');
     check(restricted.visible_tasks===3&&restricted.visible_done===2&&restricted.progress===67,'Student progress must exclude hidden task');
     await student('work/history',{orgId,taskId:hiddenTask},403);
+    await student('work/results',{orgId,taskId:hiddenTask},403);
     console.log('PASS project metadata and progress scoped to visible tasks');
     const completed=(await student('work/tasks',{orgId,projectId,state:'done',mine:true,pageSize:1})).result;
     check(completed.length===1&&completed[0].state==='done','Filtered task first page');
@@ -361,6 +372,7 @@ async function exercise(origin, provider) {
     await student('access/invite',{orgId,role:'student'},403);
     await student('work/tasks',{orgId},403);
     await student('work/history',{orgId,taskId},403);
+    await student('work/results',{orgId,taskId},403);
     await student('work/candidates',{orgId,projectId},403);
     // Separate synthetic DB fixture for moderator path after leader restriction.
     sql("update brief.members set state='active' where org_id='"+orgId+"' and user_id='"+studentId+"';",'restore synthetic fixture');
@@ -454,7 +466,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

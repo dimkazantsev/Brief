@@ -174,7 +174,7 @@ pub(super) async fn handle(
         Err(_) => return unavailable(),
     };
     if !r.ok() {
-        if rpc == "task_action" && field(&r.body, "code") == "40001" {
+        if matches!(rpc, "task_action" | "submit_result") && field(&r.body, "code") == "40001" {
             return error(409, "stale_version");
         }
         let status = if r.status == 401 {

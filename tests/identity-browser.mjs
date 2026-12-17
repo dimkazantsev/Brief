@@ -185,8 +185,16 @@ export async function browsers({dir, origin, port, running, check}) {
       async workAction(title,action,state) {
         await button(title);
         await button(action);
+        if(action==='На проверку'){
+          await fill("//form[@id='submit-result']//textarea[@name='result']",'QA UI result');
+          await fill("//form[@id='submit-result']//input[@name='links'][1]",'https://example.invalid/ui');
+          await button('Отправить на проверку');
+        }
         await element("//dialog[@open]//span[@data-status='"+state+"']",'updated task state');
         if(action==='Одобрить'){
+          await button('Результаты');
+          await see('QA UI result');
+          await element("//dialog[@open]//a[@href='https://example.invalid/ui' and @rel='noopener noreferrer']",'external result link');
           await button('История');
           await see('Результат одобрен');
           await see('Поручение создано');

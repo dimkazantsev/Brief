@@ -17,6 +17,8 @@ const ROUTES: &[&str] = &[
     "history",
     "candidates",
     "managed-projects",
+    "submit-result",
+    "results",
 ];
 
 pub(super) fn known_route(path: &str) -> bool {
@@ -75,6 +77,46 @@ fn reason_ok(body: &Value, required: bool) -> bool {
     body["reason"]
         .as_str()
         .is_some_and(|s| s.chars().count() <= 1000 && (!required || !s.trim().is_empty()))
+}
+fn version(body: &Value, key: &str) -> Option<u64> {
+    body.get(key)?
+        .as_u64()
+        .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+}
+fn safe_link(value: &str) -> bool {
+    if value.len() > 1000
+        || !value.starts_with("https://")
+        || !value.bytes().all(|b| (33..=126).contains(&b) && b != b'\\')
+    {
+        return false;
+    }
+    let Ok(url) = super::Url::parse(value) else {
+        return false;
+    };
+    let authority = value[8..].split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.strip_suffix(":443").unwrap_or(authority);
+    !host.is_empty()
+        && host.as_bytes()[0].is_ascii_alphanumeric()
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port_or_known_default() == Some(443)
+}
+fn result_fields(body: &Value) -> Option<(&str, &Vec<Value>)> {
+    let result = body.get("result")?.as_str()?;
+    let links = body.get("links")?.as_array()?;
+    if result.chars().count() > 2000 || links.len() > 3 {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    if !links.iter().all(|v| {
+        v.as_str().is_some_and(|link| safe_link(link) && seen.insert(link))
+    }) {
+        return None;
+    }
+    Some((result.trim(), links))
 }
 pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)> {
     let org = field(body, "orgId");
@@ -160,6 +202,25 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 json!({"o":org,"p":project,"t":task,"n":title,"descr":description,"due":body["due"],"assignees":body["assignees"]}),
             )
         }
+        "results" if uuid(task) => {
+            let before = if optional(body, "beforeVersion") {
+                Value::Null
+            } else {
+                json!(version(body, "beforeVersion").filter(|n| *n >= 2)?)
+            };
+            (
+                "task_result_page",
+                json!({"o":org,"t":task,"before_version":before,"page_size":bounded_page(body,10)?}),
+            )
+        }
+        "submit-result" if uuid(task) => {
+            let expected = version(body, "version")?;
+            let (result, links) = result_fields(body)?;
+            (
+                "submit_result",
+                json!({"o":org,"t":task,"expected":expected,"result_body":result,"materials":links}),
+            )
+        }
         "task-action"
             if uuid(task)
                 && matches!(
@@ -240,6 +301,34 @@ mod tests {
         assert!(payload("/api/work/tasks", &json!({"orgId":O,"pageSize":21})).is_none());
         assert!(payload("/api/work/tasks", &json!({"orgId":O,"mine":"true"})).is_none());
         assert!(!known_route("/api/work/rpc"));
+    }
+    #[test]
+    fn result_links_and_versions_are_bounded() {
+        let body = json!({"orgId":O,"taskId":A,"version":2,"result":"  QA result  ","links":["https://example.invalid/report"]});
+        let (rpc, data) = payload("/api/work/submit-result", &body).unwrap();
+        assert_eq!(rpc, "submit_result");
+        assert_eq!(data["result_body"], "QA result");
+        for link in [
+            "javascript:alert(1)",
+            "http://example.invalid",
+            "https://user@example.invalid",
+            "https://example.invalid:444/",
+            "https://example.invalid/with space",
+            "https://example.invalid/\\bad",
+            "https:///example.invalid",
+        ] {
+            let mut invalid = body.clone();
+            invalid["links"] = json!([link]);
+            assert!(payload("/api/work/submit-result", &invalid).is_none());
+        }
+        let mut invalid = body.clone();
+        invalid["links"] = json!(["https://example.invalid","https://example.invalid"]);
+        assert!(payload("/api/work/submit-result", &invalid).is_none());
+        invalid = body;
+        invalid["result"] = json!("x".repeat(2001));
+        assert!(payload("/api/work/submit-result", &invalid).is_none());
+        assert!(payload("/api/work/results", &json!({"orgId":O,"taskId":A,"beforeVersion":1})).is_none());
+        assert!(payload("/api/work/results", &json!({"orgId":O,"taskId":A,"pageSize":11})).is_none());
     }
     #[test]
     fn task_filters_are_typed_and_bounded() {

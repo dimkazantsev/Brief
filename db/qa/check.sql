@@ -27,6 +27,7 @@ end $$;
 \ir ../007_task_history_candidates.sql
 \ir ../008_project_details.sql
 \ir ../009_task_filters.sql
+\ir ../010_task_submissions.sql
 
 -- Check the final schema as well as the per-migration tests.
 do $$
@@ -46,7 +47,7 @@ begin
     execute format('select exists (select from brief.%I)', tbl.tablename) into dirty;
     if dirty then raise exception 'Fixtures left in %', tbl.tablename; end if;
   end loop;
-  if n <> 24 then raise exception 'Unexpected table count % after 009', n; end if;
+  if n <> 25 then raise exception 'Unexpected table count % after 010', n; end if;
   if exists (
     select from pg_proc p where p.pronamespace = 'brief'::regnamespace and p.prosecdef
     and (('search_path=""' = any(p.proconfig)) is distinct from true
