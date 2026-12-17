@@ -346,6 +346,59 @@ mod tests {
         u
     }
 
+    // Explicit, read-only smoke using the protected credentials of an empty,
+    // isolated Neon QA project. Never run from ordinary CI or a public route.
+    #[tokio::test]
+    #[ignore = "requires dedicated Neon QA runtime credentials"]
+    async fn live_neon_runtime_denies_unverified_session() {
+        let dsn = std::env::var("BRIEF_NEON_LIVE_DSN").expect("QA runtime DSN required");
+        let auth = std::env::var("BRIEF_NEON_LIVE_AUTH").expect("QA auth URL required");
+        let auth = Url::parse(&auth).expect("invalid QA auth URL");
+        let u = Uuid::from_u128(1);
+        let s = Uuid::from_u128(2);
+        let o = Uuid::from_u128(3);
+        let client = WorkClient::new(&dsn, &auth, &o.to_string()).expect("invalid QA runtime");
+        let identity = json!({"query":"select to_jsonb(current_user::text)::text","params":[]});
+        let database = json!({"query":"select to_jsonb(current_database()::text)::text","params":[]});
+        assert_eq!(
+            client.execute("/api/work/announcements", &identity).await.ok(),
+            Some(json!(ROLE)),
+            "live SQL role mismatch"
+        );
+        assert_eq!(
+            client.execute("/api/work/announcements", &database).await.ok(),
+            Some(json!("brief_rust04a_qa")),
+            "live SQL database mismatch"
+        );
+        let body = json!({"orgId":o.to_string()});
+        let read = query("/api/work/announcements", &body, u, s, o).unwrap();
+        let write = json!({"query":WRITE,"params":[u.to_string(),s.to_string(),o.to_string(),"create-announcement","{}"]});
+        let extra = json!({"query":EXTRA,"params":[u.to_string(),s.to_string(),o.to_string(),"event-detail","{}"]});
+        let source = source_query(
+            u,
+            s,
+            o,
+            "authorize-source",
+            &json!({"g":"QA","w":"2026-12-14"}),
+        )
+        .unwrap();
+        let direct = json!({"query":"select count(*)::text from brief.events","params":[]});
+        for (path, request) in [
+            ("/api/work/announcements", read),
+            ("/api/work/create-announcement", write),
+            ("/api/work/event-detail", extra),
+            ("/api/work/preview-timetable", source),
+            ("/api/work/events", direct),
+        ] {
+            let status = client
+                .execute(path, &request)
+                .await
+                .err()
+                .map(|response| response.status().as_u16());
+            assert_eq!(status, Some(403), "live SQL permission boundary failed");
+        }
+    }
+
     #[test]
     fn only_dedicated_non_owner_connection() {
         let auth = Url::parse(AUTH).unwrap();

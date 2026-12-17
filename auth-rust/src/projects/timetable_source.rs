@@ -548,6 +548,27 @@ pub(crate) async fn preview(
 mod tests {
     use super::*;
 
+    // Public, read-only source probe. It does not publish or store lessons.
+    #[tokio::test]
+    #[ignore = "requires live official AltSU ICS availability"]
+    async fn live_asu_ics_source() {
+        let url = export_url(&format!("{BASE}7/2129441724/")).unwrap();
+        let raw = load(&url, "direct")
+            .await
+            .expect("official ICS fetch unavailable");
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let weeks = campus_weeks(seconds).unwrap();
+        assert!(
+            weeks
+                .iter()
+                .any(|week| preview_rows(&raw, "8.407", week).is_some()),
+            "official ICS has no valid current or next week"
+        );
+    }
+
     #[test]
     fn neon_source_scope_and_review_contract() {
         let mut body = json!({"group":"QA","week":"2026-12-14","source":format!("{BASE}7/1/")});
