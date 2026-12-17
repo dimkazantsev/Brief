@@ -417,7 +417,13 @@ mod tests {
         let (rpc, data) = payload("/api/work/withdraw-event", &b).unwrap();
         assert_eq!(rpc, "withdraw_calendar_signup");
         assert_eq!(data, json!({"o":O,"e":A}));
-        assert!(payload("/api/work/event-participants", &json!({"orgId":O,"eventId":A,"pageSize":21})).is_none());
+        assert!(
+            payload(
+                "/api/work/event-participants",
+                &json!({"orgId":O,"eventId":A,"pageSize":21})
+            )
+            .is_none()
+        );
     }
     #[test]
     fn signup_uses_only_session_identity() {
