@@ -237,8 +237,8 @@ async fn reviewed_preview(
 ) -> Response {
     let r = match provider
         .post(
-            "/rest/v1/rpc/timetable_revision",
-            json!({"o":provider.org.to_string(),"g":group,"w":week}),
+            "/rest/v1/rpc/timetable_preview_diff",
+            json!({"o":provider.org.to_string(),"g":group,"w":week,"entries":data["entries"]}),
             Some(token),
         )
         .await
@@ -254,11 +254,20 @@ async fn reviewed_preview(
         };
     }
     let revision = field(&r.body, "revision");
-    if revision.len() != 64 || r.body["active"].as_u64().is_none() {
+    let counts = ["active", "added", "removed", "retained", "incoming"];
+    if revision.len() != 64 || counts.iter().any(|key| r.body[*key].as_u64().is_none()) {
+        return unavailable();
+    }
+    let count = |key: &str| r.body[key].as_u64().unwrap_or_default();
+    if count("added").checked_add(count("retained")) != Some(count("incoming"))
+        || count("removed").checked_add(count("retained")) != Some(count("active"))
+        || data["entries"].as_array().map(|rows| rows.len() as u64) != Some(count("incoming"))
+    {
         return unavailable();
     }
     data["revision"] = json!(revision);
     data["previousCount"] = r.body["active"].clone();
+    data["diff"] = json!({"added":count("added"),"removed":count("removed"),"retained":count("retained")});
     reply(200, json!({"result":data}), vec![])
 }
 

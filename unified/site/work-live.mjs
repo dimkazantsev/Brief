@@ -383,7 +383,9 @@ document.addEventListener('click',e=>{
     if(!/^[0-9a-f]{64}$/.test(preview.revision)||!Number.isSafeInteger(preview.previousCount))throw Error('Invalid revision');
     f.dataset.preview=JSON.stringify([group,week,source]);
     f.dataset.revision=preview.revision;
-    status.textContent='Получено занятий '+preview.entries.length+'. Сейчас сохранено '+preview.previousCount+'. Сверьте неделю, затем подтвердите импорт.';
+    const diff=preview.diff;
+    if(!diff||!['added','removed','retained'].every(k=>Number.isSafeInteger(diff[k])&&diff[k]>=0))throw Error('Invalid diff');
+    status.textContent='Получено занятий '+preview.entries.length+'. Добавится '+diff.added+', исчезнет '+diff.removed+', останется '+diff.retained+'. '+(diff.removed?'Внимание, проверьте удаляемые занятия. ':'')+'Сверьте полную неделю, затем подтвердите импорт.';
    }catch(e){if([401,403].includes(e.status))throw e;status.textContent=e.code==='timetable_source_disabled'?'Автополучение не настроено. Можно вставить официальный iCal вручную.':'Не удалось получить корректное расписание. Сохраненные данные не изменены.'}
    return;
   }

@@ -679,6 +679,7 @@ async function exercise(origin, provider) {
     await owner('work/import-timetable',{...timetable,entries:[lesson,lesson]},400);
     await owner('work/import-timetable',{...timetable,week:'2026-12-15'},400);
     check(/^[0-9a-f]{64}$/.test(preview.revision)&&preview.previousCount===0,'Missing timetable revision');
+    check(preview.diff.added===1&&preview.diff.removed===0&&preview.diff.retained===0,'Initial preview diff');
     await student('work/import-timetable',{...timetable,confirmed:true,expectedRevision:preview.revision},403);
     await owner('work/import-timetable',{...timetable,expectedRevision:preview.revision},400);
     check((await owner('work/import-timetable',{...timetable,entries:preview.entries,confirmed:true,expectedRevision:preview.revision})).result.activated===1,'Timetable imported from preview');
@@ -693,9 +694,13 @@ async function exercise(origin, provider) {
     const corrected={...timetable,entries:[{...lesson,location:'QA updated room'}]};
     const currentPreview=(await owner('work/preview-timetable',previewRequest)).result;
     check(currentPreview.previousCount===1&&currentPreview.revision!==preview.revision,'Revision did not advance');
+    check(currentPreview.diff.added===0&&currentPreview.diff.removed===0&&currentPreview.diff.retained===1,'Unchanged preview diff');
     const replacement=(await owner('work/import-timetable',{...corrected,confirmed:true,expectedRevision:currentPreview.revision})).result;
     await owner('work/import-timetable',{...timetable,confirmed:true,expectedRevision:currentPreview.revision},409);
     check(replacement.activated===1&&replacement.retired===1,'Atomic weekly replacement');
+    const changedPreview=(await owner('work/preview-timetable',previewRequest)).result;
+    check(changedPreview.diff.added===1&&changedPreview.diff.removed===1&&changedPreview.diff.retained===0,'Changed preview diff');
+    console.log('PASS timetable preview diff and concurrent review protection');
     check((await student('work/timetable',trange)).result.length===1,'No duplicate after replacement');
     const table='| День | Начало | Конец | Название | Аудитория |\n| --- | --- | --- | --- | --- |\n| Понедельник | 09:00 | 10:30 | QA lesson | QA updated room |';
     const extracted={orgId,group:'QA group',week:'2026-12-14',table,confirmed:true};
@@ -836,7 +841,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup', '029_reviewed_timetable_revision']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup', '029_reviewed_timetable_revision', '030_timetable_preview_diff']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
