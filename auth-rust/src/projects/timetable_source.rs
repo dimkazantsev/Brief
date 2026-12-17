@@ -277,6 +277,42 @@ async fn synthetic_load(provider: &Provider, url: &str) -> Option<String> {
     calendar_body(response).await
 }
 
+fn retryable_ics_status(status: reqwest::StatusCode) -> bool {
+    matches!(
+        status,
+        reqwest::StatusCode::TOO_MANY_REQUESTS
+            | reqwest::StatusCode::BAD_GATEWAY
+            | reqwest::StatusCode::SERVICE_UNAVAILABLE
+            | reqwest::StatusCode::GATEWAY_TIMEOUT
+    )
+}
+
+async fn direct_calendar(client: &Client, url: &str) -> Option<String> {
+    // At most one extra request within the existing ten-second budget.
+    // Redirects, invalid media and 4xx other than 429 never trigger a retry.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    for attempt in 0..2 {
+        let response = client
+            .get(url)
+            .timeout(Duration::from_secs(4))
+            .header(header::ACCEPT, "text/calendar")
+            .send()
+            .await;
+        match response {
+            Ok(response) if !retryable_ics_status(response.status()) => {
+                return tokio::time::timeout_at(deadline, calendar_body(response))
+                    .await
+                    .ok()
+                    .flatten();
+            }
+            Err(error) if !error.is_connect() && !error.is_timeout() => return None,
+            _ if attempt == 0 => tokio::time::sleep(Duration::from_millis(300)).await,
+            _ => return None,
+        }
+    }
+    None
+}
+
 async fn load(url: &str, mode: &str) -> Option<String> {
     let client = Client::builder()
         .https_only(true)
@@ -287,13 +323,7 @@ async fn load(url: &str, mode: &str) -> Option<String> {
         .build()
         .ok()?;
     if mode == "direct" {
-        let response = client
-            .get(url)
-            .header(header::ACCEPT, "text/calendar")
-            .send()
-            .await
-            .ok()?;
-        calendar_body(response).await
+        direct_calendar(&client, url).await
     } else if mode == "apify" {
         // Explicit opt-in only: the provider can bill a successful fetch.
         let key = env::var("BRIEF_APIFY_TOKEN").ok()?;
@@ -611,6 +641,88 @@ mod tests {
                 .is_none()
         );
         assert!(prefetch_config(r#"{"group":"QA","source":"https://example.invalid/"}"#).is_none());
+    }
+
+    #[tokio::test]
+    async fn direct_calendar_recovers_once_but_does_not_retry_forbidden() {
+        use axum::{Router, routing::get};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let requests = Arc::new(AtomicUsize::new(0));
+        let state = Arc::clone(&requests);
+        let app = Router::new()
+            .route(
+                "/feeds",
+                get(move || {
+                    let state = Arc::clone(&state);
+                    async move {
+                        if state.fetch_add(1, Ordering::SeqCst) == 0 {
+                            (
+                                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                                [(header::CONTENT_TYPE, "text/plain")],
+                                "temporary",
+                            )
+                        } else {
+                            (
+                                reqwest::StatusCode::OK,
+                                [(header::CONTENT_TYPE, "text/calendar")],
+                                "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+                            )
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/forbidden",
+                get({
+                    let state = Arc::clone(&requests);
+                    move || {
+                        let state = Arc::clone(&state);
+                        async move {
+                            state.fetch_add(1, Ordering::SeqCst);
+                            reqwest::StatusCode::FORBIDDEN
+                        }
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(Policy::none())
+            .build()
+            .unwrap();
+        assert!(
+            direct_calendar(&client, &format!("{base}/feeds"))
+                .await
+                .is_some()
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert!(
+            direct_calendar(&client, &format!("{base}/forbidden"))
+                .await
+                .is_none()
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
+        server.abort();
+    }
+
+    #[test]
+    fn only_transient_ics_http_statuses_retry() {
+        for code in [429, 502, 503, 504] {
+            assert!(retryable_ics_status(
+                reqwest::StatusCode::from_u16(code).unwrap()
+            ));
+        }
+        for code in [200, 301, 302, 401, 403, 404, 410, 422, 500] {
+            assert!(!retryable_ics_status(
+                reqwest::StatusCode::from_u16(code).unwrap()
+            ));
+        }
     }
 
     #[test]
