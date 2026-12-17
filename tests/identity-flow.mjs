@@ -355,6 +355,14 @@ async function exercise(origin, provider) {
     check(Object.keys(firstCandidate[0]).sort().join(',')==='display_name,user_id','Candidate data minimization');
     check((await student('work/managed-projects',{orgId})).result.length===0,'Student managed projects');
     console.log('PASS scoped audit history, foreign cursor denial, minimal assignment directory and paging');
+    const foundCandidates=(await owner('work/candidates',{orgId,projectId,query:'qa student'})).result;
+    check(foundCandidates.length===1&&foundCandidates[0].user_id===studentId,'Candidate literal case-insensitive search');
+    check((await owner('work/candidates',{orgId,projectId,query:'%'})).result.length===0,'Search wildcard must be literal');
+    check((await owner('work/candidates',{orgId,projectId,query:'not-a-synthetic-person'})).result.length===0,'Empty candidate search');
+    await owner('work/candidates',{orgId,projectId,query:'x'.repeat(101)},400);
+    await student('work/candidates',{orgId,projectId,query:'QA'},403);
+    await owner('work/candidates',{orgId:randomUUID(),projectId,query:'QA'},403);
+    console.log('PASS scoped candidate search, case folding, literal matching and empty results');
     const now=new Date();
     const monday=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()));
     monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
@@ -477,6 +485,7 @@ async function exercise(origin, provider) {
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workProjectContext('QA UI Project');
     await ui.owner.workGeometry();
+    await ui.owner.workLoadRecovery();
     await ui.owner.workCreateTask('QA UI Task',studentId);
     await ui.student.openWork('Поручения');
     await ui.student.workCalendar('QA calendar deadline');
@@ -485,6 +494,7 @@ async function exercise(origin, provider) {
     check((await student('work/announcements',{orgId})).result.find(x=>x.id===announcementId).acknowledged_at,'UI acknowledgement persisted');
     await ui.student.workMyTasks();
     await ui.student.workFilterBoard('QA UI Task');
+    await ui.student.workKeyboardDetail('QA UI Task');
     await ui.student.workAction('QA UI Task','Принять','В работе');
     await ui.student.workAction('QA UI Task','На проверку','На проверке');
     await ui.owner.openWork('Поручения');
@@ -700,7 +710,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

@@ -356,10 +356,19 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             "task_history",
             json!({"o":org,"t":task,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
         ),
-        "candidates" if uuid(project) && cursor(body) => (
-            "assignment_candidates",
-            json!({"o":org,"p":project,"after_id":body["after"],"page_size":bounded_page(body,40)?}),
-        ),
+        "candidates" if uuid(project) && cursor(body) => {
+            let query = match body.get("query") {
+                None => "",
+                Some(v) => v.as_str()?.trim(),
+            };
+            if query.chars().count() > 100 || query.chars().any(char::is_control) {
+                return None;
+            }
+            (
+                "assignment_candidates_v2",
+                json!({"o":org,"p":project,"after_id":body["after"],"page_size":bounded_page(body,40)?,"q":query}),
+            )
+        }
         "managed-projects" if cursor(body) => (
             "managed_project_page",
             json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,40)?}),
@@ -725,6 +734,20 @@ mod tests {
         t["assignees"] = json!([A]);
         t["due"] = json!("infinity");
         assert!(payload("/api/work/create-task", &t).is_none());
+    }
+    #[test]
+    fn candidate_search_is_typed_and_bounded() {
+        let mut b = json!({"orgId":O,"projectId":A,"query":" QA ","userId":B});
+        let (rpc, data) = payload("/api/work/candidates", &b).unwrap();
+        assert_eq!(rpc, "assignment_candidates_v2");
+        assert_eq!(data["q"], "QA");
+        assert!(data.get("userId").is_none());
+        b["query"] = json!("x".repeat(101));
+        assert!(payload("/api/work/candidates", &b).is_none());
+        b["query"] = json!(true);
+        assert!(payload("/api/work/candidates", &b).is_none());
+        b["query"] = json!("QA\nstudent");
+        assert!(payload("/api/work/candidates", &b).is_none());
     }
     #[test]
     fn scoped_read_routes_are_bounded() {

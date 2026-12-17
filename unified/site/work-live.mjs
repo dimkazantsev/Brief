@@ -13,7 +13,8 @@ const states={assigned:'Назначена',in_progress:'В работе',review
 const label=s=>states[s]||'Неизвестный статус';
 const badge=s=>'<span class="pill" data-status="'+esc(label(s))+'">'+esc(label(s))+'</span>';
 let orgId,context,route='home',rows=[],cursor=null,busy=false,selected=null,projects=[],members=[];
-let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
+let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set(), chosenNames=new Map(), candidateQuery='';
+let modalOrigin=null, pendingFocus=null;
 let taskFilter=null, mineOnly=false, taskView='list', directionFilter=null, reviewOnly=false, selectedProject=null, dialogTask=null;
 let resultRows=[],resultTask=null;
 let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null,announcementRows=[];
@@ -40,15 +41,17 @@ const inputDate=v=>wallDate(v,selectedZone());
 
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;selectedProject=null;dialogTask=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();chosenNames.clear();candidateQuery='';modalOrigin=null;pendingFocus=null;selected=null;selectedProject=null;dialogTask=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else if(e.code==='creation_conflict')notice('Этот идентификатор уже использован. Проверьте существующую запись перед созданием новой.');
  else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
 }
 function showDialog(title,body){
+ if(!modal.open)modalOrigin=pendingFocus;
  modal.innerHTML='<div class="modal-head"><h2 id="modal-title" style="min-width:0;overflow-wrap:anywhere">'+esc(title)+'</h2><button class="ghost" type="button" data-action="close">Закрыть</button></div><div class="modal-body">'+body+'</div>';
  if(!modal.open)modal.showModal();
+ const heading=modal.querySelector('#modal-title');heading.tabIndex=-1;heading.focus({preventScroll:true});
 }
 function projectCard(row){
  const pc=Number.isInteger(row.progress)&&row.progress>=0&&row.progress<=100?row.progress:0;
@@ -90,9 +93,11 @@ function renderCalendar(){
  <div class="week-legend"><span><i class="dot"></i> События</span><span><i class="dot" style="background:#6754cc"></i> Сроки поручений</span></div></section><aside class="calendar-aside vstack"><div class="panel day-card"><div class="eyebrow">ВЫБРАННЫЙ ДЕНЬ</div><strong class="num">${days[dayIndex].getUTCDate()}</strong><h2>${esc(days[dayIndex].toLocaleDateString('ru-RU',{weekday:'long',month:'long',timeZone:'UTC'}))}</h2><p class="muted">${grouped[dayIndex].length} дел на странице</p></div><section class="panel panel-pad"><h2>Повестка дня</h2>${agenda(dayIndex)}</section></aside></div>
  <p class="small muted">Сроки, события и занятия загружаются отдельными страницами. Занятия показаны по группе профиля. Источник расписания: <a href="https://www.asu.ru/timetable/students/" target="_blank" rel="noopener noreferrer">АлтГУ</a>. Обновление пока выполняется модератором.</p><div class="actions">${cursor?'<button class="ghost" data-action="first">Первые сроки</button>':''}${rows.length===10?'<button class="ghost" data-action="next">Еще сроки</button>':''}${eventCursor?'<button class="ghost" data-action="event-first">Первые события</button>':''}${eventRows.length===20?'<button class="ghost" data-action="event-next">Еще события</button>':''}${lessonCursor?'<button class="ghost" data-action="lesson-first">Первые занятия</button>':''}${lessonRows.length===20?'<button class="ghost" data-action="lesson-next">Еще занятия</button>':''}</div>`;
 }
-function render(){
- root.setAttribute('aria-busy',String(busy));
+function markRoute(){
  for(const b of document.querySelectorAll('nav [data-route]')){b.classList.toggle('active',b.dataset.route===route);if(b.dataset.route===route)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
+}
+function render(){
+ root.setAttribute('aria-busy',String(busy));markRoute();
  if(route==='home'){
   renderHome();return;
  }
@@ -176,6 +181,15 @@ function createEvent(template=null){
  }
 }
 async function load(){
+ try{await loadPage()}catch(e){
+  if(active()&&[ 'home','projects','tasks' ].includes(route)&&![401,403].includes(e.status)){
+   rows=[];markRoute();
+   root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+({home:'Мой день',projects:'Проекты',tasks:'Поручения'}[route])+'</h1></div></div><section class="panel"><p role="alert">Не удалось загрузить данные. Повторите загрузку.</p><button class="ghost" data-action="reload">Повторить загрузку</button></section>';
+  }
+  throw e;
+ }
+}
+async function loadPage(){
  if(!active())return;
  const args={after:cursor};
  if(route==='announcements'){const page=await call('work/announcements',{...args,pageSize:20});if(!Array.isArray(page))throw Error('Invalid announcement page');announcementRows=page;render();return}
@@ -223,11 +237,11 @@ async function create(){
  if(route==='projects'){
   showDialog('Новый проект','<form class="form" id="create-project"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Направление<select class="field" required name="direction">'+(context.directions||[]).map(d=>'<option value="'+esc(d.id)+'">'+esc(d.name)+'</option>').join('')+'</select></label><label>Описание<textarea name="description" maxlength="500"></textarea></label><label>Срок<input class="input-full" name="due" type="datetime-local"></label><button class="btn" type="submit">Создать проект</button></form>');
  }else{
-  projectAfter=null;memberAfter=null;chosen.clear();projects=[];members=[];
+  projectAfter=null;memberAfter=null;chosen.clear();chosenNames.clear();candidateQuery='';projects=[];members=[];
   await projectChoices(false);
   if(selected&&selectedProject?.can_manage&&!projects.some(p=>p.id===selected))projects.unshift(selectedProject);
   if(!projects.length){notice('Нет доступных проектов.');return}
-  showDialog('Новое поручение','<form class="form" id="create-task"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Проект<select class="field" required name="project">'+projects.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===selected?'selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label><button type="button" class="ghost" data-action="more-projects" '+(!projectAfter?'hidden':'')+'>Еще проекты</button><label>Описание<textarea name="description" maxlength="8000"></textarea></label><label>Срок<input class="input-full" name="due" type="datetime-local"></label><fieldset><legend>Равноправные исполнители</legend><div id="candidate-list"></div><button type="button" class="ghost" data-action="more-candidates" hidden>Еще участники</button><p class="small" id="candidate-count" role="status"></p></fieldset><button class="btn" type="submit">Назначить</button></form>');
+  showDialog('Новое поручение','<form class="form" id="create-task"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Проект<select class="field" required name="project">'+projects.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===selected?'selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label><button type="button" class="ghost" data-action="more-projects" '+(!projectAfter?'hidden':'')+'>Еще проекты</button><label>Описание<textarea name="description" maxlength="8000"></textarea></label><label>Срок<input class="input-full" name="due" type="datetime-local"></label><fieldset><legend>Равноправные исполнители</legend><label>Поиск по имени<input class="input-full" name="candidateQuery" maxlength="100" autocomplete="off"></label><button type="button" class="ghost" data-action="search-candidates">Найти участников</button><div id="chosen-candidates"></div><div id="candidate-list"></div><button type="button" class="ghost" data-action="more-candidates" hidden>Еще участники</button><p class="small" id="candidate-count" role="status"></p></fieldset><button class="btn" type="submit">Назначить</button></form>');
   await candidateChoices(false);
  }
 }
@@ -244,17 +258,23 @@ async function projectChoices(append){
   f.querySelector('[data-action="more-projects"]').hidden=!projectAfter;
  }
 }
-async function candidateChoices(append){
+function renderChosen(){
+ const list=$('#chosen-candidates');if(!list)return;
+ list.innerHTML=[...chosen].map(id=>'<button type="button" class="chip" data-action="remove-candidate" data-id="'+esc(id)+'" aria-label="Убрать '+esc(chosenNames.get(id)||'участника')+'">'+esc(chosenNames.get(id)||'Участник')+' ×</button>').join(' ');
+ $('#candidate-count').textContent='Выбрано '+chosen.size+' из 30';
+}
+async function candidateChoices(append,search=false){
  const f=$('#create-task');if(!f)return;
  const projectId=f.elements.project.value;
- if(!append){memberAfter=null;members=[];chosen.clear();$('#candidate-list').textContent='Загрузка участников…'}
- const page=await call('work/candidates',{projectId,after:append?memberAfter:null,pageSize:40});
+ if(!append){memberAfter=null;members=[];if(!search){chosen.clear();chosenNames.clear();candidateQuery='';f.elements.candidateQuery.value=''}$('#candidate-list').textContent='Загрузка участников…';f.querySelector('[data-action="more-candidates"]').hidden=true;renderChosen()}
+ let page;
+ try{page=await call('work/candidates',{projectId,after:append?memberAfter:null,pageSize:40,query:candidateQuery})}catch(e){if(!append)$('#candidate-list').textContent='Не удалось загрузить участников. Повторите поиск.';throw e}
  if(!Array.isArray(page)||f.elements.project.value!==projectId)throw Error('Invalid candidate page');
- members=append?[...members,...page]:page;
+ members=append?[...members,...page.filter(p=>!members.some(m=>m.user_id===p.user_id))]:page;
  memberAfter=page.length===40?page.at(-1).user_id:null;
  $('#candidate-list').innerHTML=members.map(p=>'<label><input type="checkbox" name="assignees" value="'+esc(p.user_id)+'" '+(chosen.has(p.user_id)?'checked':'')+'>'+esc(p.display_name)+'</label>').join('')||'<p class="empty">Нет доступных участников.</p>';
  f.querySelector('[data-action="more-candidates"]').hidden=!memberAfter;
- $('#candidate-count').textContent='Выбрано '+chosen.size+' из 30';
+ renderChosen();
 }
 async function history(row,append=false){
  const page=await call('work/history',{taskId:row.id,after:append?historyRows.at(-1)?.id:null,pageSize:20});
@@ -283,8 +303,8 @@ document.addEventListener('change',e=>{
  if(e.target.name==='project'){void exclusive(()=>candidateChoices(false));return}
  if(e.target.name==='assignees'){
   if(e.target.checked&&chosen.size>=30){e.target.checked=false;notice('Не более 30 исполнителей');return}
-  if(e.target.checked)chosen.add(e.target.value);else chosen.delete(e.target.value);
-  $('#candidate-count').textContent='Выбрано '+chosen.size+' из 30';
+  if(e.target.checked){chosen.add(e.target.value);chosenNames.set(e.target.value,members.find(p=>p.user_id===e.target.value)?.display_name)}else{chosen.delete(e.target.value);chosenNames.delete(e.target.value)}
+  renderChosen();
  }
 });
 async function mutate(taskId,action,reason,result=null){
@@ -307,7 +327,8 @@ async function exclusive(fn){
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled||busy)return;
  const a=b.dataset.action;
- if(a==='close'){if(!busy){modal.close();modal.replaceChildren();dialogTask=null}return}
+ if(a==='close'){if(!busy)modal.close();return}
+ if(!modal.open)pendingFocus={action:a,id:b.dataset.id,route:b.dataset.route,element:b};
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
   if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;selectedProject=null;dialogTask=null;cursor=null;taskFilter=null;mineOnly=b.dataset.mine==='true';reviewOnly=false;directionFilter=null;if(route==='calendar'){weekOffset=0;eventCursor=null;lessonCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
@@ -359,6 +380,8 @@ document.addEventListener('click',e=>{
   }
   if(a==='create'){await create();return}
   if(a==='more-projects'&&projectAfter){await projectChoices(true);return}
+  if(a==='search-candidates'){const f=$('#create-task');if(f){candidateQuery=f.elements.candidateQuery.value.trim();await candidateChoices(false,true)}return}
+  if(a==='remove-candidate'){const id=b.dataset.id;chosen.delete(id);chosenNames.delete(id);for(const c of modal.querySelectorAll('input[name=assignees]'))if(c.value===id)c.checked=false;renderChosen();return}
   if(a==='more-candidates'&&memberAfter){await candidateChoices(true);return}
   if(a==='results'||a==='more-results'){const row=findTask(a==='results'?b.dataset.id:resultTask);if(row)await results(row,a==='more-results');return}
   if(a==='history'||a==='more-history'){const row=findTask(a==='history'?b.dataset.id:historyTask);if(row)await history(row,a==='more-history');return}
@@ -373,6 +396,22 @@ document.addEventListener('click',e=>{
  });
 });
 modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+modal.addEventListener('close',()=>{
+ if(modal.open)return;
+ const origin=modalOrigin;modalOrigin=null;dialogTask=null;
+ // Preserve form data only while the dialog is open.
+ modal.replaceChildren();
+ if(!active())return;
+ const target=origin?.element?.isConnected&&!origin.element.disabled?origin.element:
+  [...root.querySelectorAll('button')].find(b=>!b.disabled&&b.dataset.action===origin?.action&&b.dataset.id===origin?.id);
+ const fallback=root.querySelector('h1');
+ if(target)target.focus({preventScroll:true});else if(fallback){fallback.tabIndex=-1;fallback.focus({preventScroll:true})}
+});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&e.target.matches('#create-task input[name=candidateQuery]')){
+  e.preventDefault();if(!busy)$('#create-task [data-action=search-candidates]')?.click();
+ }
+});
 document.addEventListener('submit',e=>{
  const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event','save-event-template','set-timezone','import-timetable'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();

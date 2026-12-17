@@ -172,8 +172,19 @@ export async function browsers({dir, origin, port, running, check}) {
         await fill("//form[@id='create-task']//input[@name='title']",title);
         await run(await element("//form[@id='create-task']//select[@name='project']/option[normalize-space(.)='QA UI Project']",'project choice')+'/click',{},'project choice');
         await workReady();
+        await fill("//form[@id='create-task']//input[@name='candidateQuery']",'qa student');
+        await button('Найти участников');
+        await workReady();
         await run(await element("//form[@id='create-task']//input[@name='assignees' and @value='"+studentId+"']",'performer choice')+'/click',{},'performer choice');
         await see('Выбрано 1 из 30');
+        const search=await element("//form[@id='create-task']//input[@name='candidateQuery']",'candidate search');
+        await run(search+'/clear',{},'clear search');
+        await fill("//form[@id='create-task']//input[@name='candidateQuery']",'not-a-synthetic-person');
+        await button('Найти участников');
+        await workReady();
+        await see('Нет доступных участников.');
+        await see('Выбрано 1 из 30');
+        await element("//div[@id='chosen-candidates']//button[@data-id='"+studentId+"']",'selection retained across searches');
         await button('Назначить');
         await workReady();
         await see(title);
@@ -268,6 +279,36 @@ export async function browsers({dir, origin, port, running, check}) {
           await run('/goog/cdp/execute',{cmd:'Emulation.clearDeviceMetricsOverride',params:{}},'restore viewport');
         }
         console.log('PASS connected project/task geometry at 320, 393, 768, 1024, 1440');
+      },
+      async workLoadRecovery() {
+        await workNav('tasks');
+        await run('/goog/cdp/execute',{cmd:'Network.enable',params:{}},'enable network test');
+        await run('/goog/cdp/execute',{cmd:'Network.setBlockedURLs',params:{urls:['*/api/work/projects']}},'block project read');
+        try{
+          await workNav('projects');
+          await see('Не удалось загрузить данные. Повторите загрузку.');
+          check(await run('/execute/sync',{script:"return !document.querySelector('#work [data-action=detail],#work [data-action=project]')",args:[]},'no stale task actions'),'Stale task actions after failed navigation');
+        }finally{
+          await run('/goog/cdp/execute',{cmd:'Network.setBlockedURLs',params:{urls:[]}},'restore network');
+        }
+        await button('Повторить загрузку');
+        await workReady();
+        await see('QA UI Project');
+        console.log('PASS failed project read hides stale task rows and retry recovers');
+      },
+      async workKeyboardDetail(title) {
+        await workReady();
+        const xpath="//*[@id='work']//button[@data-action='detail' and normalize-space(.)='"+title+"']";
+        const target=await element(xpath,'keyboard task');
+        await run('/execute/sync',{script:"[...document.querySelectorAll('#work button[data-action=detail]')].find(x=>x.textContent.trim()===arguments[0]).focus()",args:[title]},'focus task');
+        await run(target+'/value',{text:'\uE007'},'keyboard Enter');
+        await workReady();
+        await element("//dialog[@open]//h2[@id='modal-title' and normalize-space(.)='"+title+"']",'keyboard opened task');
+        check(await run('/execute/sync',{script:"return document.activeElement.id==='modal-title'",args:[]},'dialog focus'),'Dialog heading not focused');
+        const heading=await element("//dialog[@open]//h2[@id='modal-title']",'heading');
+        await run(heading+'/value',{text:'\uE00C'},'keyboard Escape');
+        check(await run('/execute/sync',{script:"return !document.querySelector('dialog').open&&document.activeElement.textContent.trim()===arguments[0]",args:[title]},'restored focus'),'Focus not restored');
+        console.log('PASS task keyboard open, dialog focus and Escape return');
       },
       async workReviewQueue(title) {
         await workNav('tasks');
