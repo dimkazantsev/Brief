@@ -55,7 +55,7 @@ fn extract_apify(value: &Value, url: &str) -> Option<String> {
 }
 
 async fn bounded_body(mut response: HttpResponse, limit: usize) -> Option<Vec<u8>> {
-    if !response.status().is_success()
+    if response.status() != reqwest::StatusCode::OK
         || response.content_length().is_some_and(|n| n > limit as u64)
     {
         return None;
@@ -86,7 +86,13 @@ async fn load(url: &str, mode: &str) -> Option<String> {
             .send()
             .await
             .ok()?;
-        if !calendar_type(response.headers().get(header::CONTENT_TYPE)?.to_str().ok()?) {
+        if !calendar_type(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)?
+                .to_str()
+                .ok()?,
+        ) {
             return None;
         }
         String::from_utf8(bounded_body(response, MAX_ICS).await?).ok()
@@ -115,11 +121,7 @@ fn preview_rows(raw: &str, group: &str, week: &str) -> Option<Value> {
     Some(json!({"entries":entries,"group":group,"week":week}))
 }
 
-pub(crate) async fn preview(
-    provider: &Provider,
-    body: &Value,
-    token: &str,
-) -> Response {
+pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> Response {
     let group = field(body, "group").trim();
     let week = field(body, "week");
     let Some(url) = export_url(field(body, "source")) else {
