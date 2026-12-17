@@ -15,17 +15,13 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - run: rustup toolchain install 1.85.1 --profile minimal --component rustfmt,clippy
-      - name: Resolve and record dependencies for initial lock review
-        working-directory: auth-rust
-        run: |
-          cargo +1.85.1 generate-lockfile
-          echo 'BEGIN_BRIEF_CARGO_LOCK'
-          base64 -w 100 Cargo.lock
-          echo 'END_BRIEF_CARGO_LOCK'
       - name: Compile and test Rust
         working-directory: auth-rust
         run: |
           cargo +1.85.1 fmt --all
+          echo 'BEGIN_BRIEF_FORMATTED_SOURCE'
+          base64 -w 100 src/main.rs
+          echo 'END_BRIEF_FORMATTED_SOURCE'
           cargo +1.85.1 clippy --locked --all-targets -- -D warnings
           cargo +1.85.1 test --locked
           cargo +1.85.1 build --locked

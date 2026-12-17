@@ -162,7 +162,7 @@ fn password_ok(value: &str, email: &str) -> bool {
     let lower = value.to_lowercase();
     (15..=128).contains(&len)
         && lower != email.to_lowercase()
-        && !value.chars().all(|c| Some(c) == value.chars().next())
+        && !value.chars().all(|c| value.starts_with(c))
         && !["password12345678", "123456789012345", "qwertyuiopasdfgh"].contains(&lower.as_str())
 }
 fn verified_user(value: &Value) -> Option<(&str, &str)> {
