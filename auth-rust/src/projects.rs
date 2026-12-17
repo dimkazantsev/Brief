@@ -368,7 +368,8 @@ mod tests {
     }
     #[test]
     fn announcement_routes_are_scoped_and_bounded() {
-        let b = json!({"orgId":O,"announcementId":A,"title":"QA","description":"Notice","userId":B});
+        let b =
+            json!({"orgId":O,"announcementId":A,"title":"QA","description":"Notice","userId":B});
         let (rpc, data) = payload("/api/work/create-announcement", &b).unwrap();
         assert_eq!(rpc, "publish_announcement");
         assert_eq!(data["descr"], "Notice");
