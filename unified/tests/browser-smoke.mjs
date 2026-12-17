@@ -7,6 +7,8 @@ const files=new Map([
   ['/',['dist/index.html','text/html']],
   ['/style.css',['dist/style.css','text/css']],
   ['/app.mjs',['dist/app.mjs','text/javascript']],
+  ['/bootstrap.mjs',['dist/bootstrap.mjs','text/javascript']],
+  ['/shell.mjs',['dist/shell.mjs','text/javascript']],
   ['/rust-core.mjs',['dist/rust-core.mjs','text/javascript']],
   ['/brief_core.wasm',['dist/brief_core.wasm','application/wasm']],
   ['/api/config',['dist/api/config','application/json']],

@@ -12,9 +12,15 @@ const pages = new Map([
   ['/registration.css', 'text/css'],
 ]);
 const workPages = new Map([
-  ['/work.html',['work.html','text/html']],
+  ['/work.html',['index.html','text/html']],
+  ['/workspace/',['index.html','text/html']],
+  ['/workspace/bootstrap.mjs',['bootstrap.mjs','text/javascript']],
+  ['/workspace/shell.mjs',['shell.mjs','text/javascript']],
+  ['/workspace/work-live.mjs',['work-live.mjs','text/javascript']],
+  ['/workspace/style.css',['style.css','text/css']],
+  ['/bootstrap.mjs',['bootstrap.mjs','text/javascript']],
+  ['/shell.mjs',['shell.mjs','text/javascript']],
   ['/work-live.mjs',['work-live.mjs','text/javascript']],
-  ['/work-style.css',['style.css','text/css']],
 ]);
 const headers = JSON.parse(readFileSync('public/vercel.json')).headers[0].headers;
 
@@ -28,7 +34,7 @@ export function localUI(listener, orgId) {
     if (req.url.startsWith('/api/')) return listener(req, res);
     if (process.env.BRIEF_RUST_AUTH_BIN && workPages.has(req.url)) {
       const [file,type]=workPages.get(req.url);
-      for (const {key,value} of headers) res.setHeader(key,value);
+      for (const {key,value} of JSON.parse(readFileSync('unified/vercel.json')).headers[0].headers) res.setHeader(key,value);
       res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store'});
       res.end(readFileSync('unified/site/'+file));
       return;
@@ -86,6 +92,10 @@ export async function browsers({dir, origin, port, running, check}) {
     async function fill(xpath, text) {
       await run(await element(xpath, 'field') + '/value', {text}, 'input');
     }
+    async function workNav(route) {
+      const nav=width<700?'mobile-nav':'nav';
+      await run(await element("//nav[contains(concat(' ',normalize-space(@class),' '),' "+nav+" ')]//button[@data-route='"+route+"']",route)+'/click',{},route);
+    }
     const see = label => element("//*[normalize-space(text())='" + label + "']", label);
     return {
       async login(credentials, fragment = '') {
@@ -132,9 +142,12 @@ export async function browsers({dir, origin, port, running, check}) {
         return code;
       },
       async openWork(heading) {
-        await run('/url',{url:origin+'/work.html'},'open connected work');
+        await run('/url',{url:origin+'/workspace/'},'open connected work');
         await see('Сервер подключен');
-        if(heading==='Поручения') await button('Задачи');
+        await see('Мой день');
+        const isolated=await run('/execute/sync',{script:"return !document.querySelector('.labbar').getBoundingClientRect().height && !performance.getEntriesByType('resource').some(x=>x.name.endsWith('/app.mjs')) && localStorage.getItem('brief-unified-demo-v1')===null && document.querySelectorAll('nav button[data-route=chats]:disabled').length===2;",args:[]},'no demo data or inactive modules');
+        check(isolated,'Demo/runtime separation');
+        await workNav(heading==='Поручения'?'tasks':'projects');
         await see(heading);
         check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth <= innerWidth + 1',args:[]},'work width'),'Work overflow');
       },
@@ -145,7 +158,7 @@ export async function browsers({dir, origin, port, running, check}) {
         await see(title);
       },
       async workCreateTask(title,studentId) {
-        await button('Задачи');
+        await workNav('tasks');
         await button('Новое поручение');
         await fill("//form[@id='create-task']//input[@name='title']",title);
         const chosen=await run('/execute/sync',{script:"const f=document.querySelector('#create-task'); const s=f.elements.project; const opt=[...s.options].find(o=>o.textContent==='QA UI Project'); if(!opt)return false; s.value=opt.value; for(const c of f.querySelectorAll('input[name=assignees]'))c.checked=c.value===arguments[0]; return [...f.querySelectorAll('input[name=assignees]:checked')].length===1;",args:[studentId]},'select project and performer');

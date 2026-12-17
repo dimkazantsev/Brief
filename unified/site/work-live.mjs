@@ -1,11 +1,17 @@
 // A dedicated synthetic-only connected view. No demo records or localStorage.
 // Uses the approved Atlas UI components; actual roles and transitions are server-owned.
-const $=s=>document.querySelector(s), root=$('#work'), modal=$('#modal');
+import { I, navs, brand, navigationButton } from './shell.mjs';
+const $=s=>document.querySelector(s);
+const workspace=$('#root');
+const available=new Set(['home','projects','tasks']);
+const navigation=()=>navs.map(([label,r,icon])=>navigationButton(label,r,icon,'home',!available.has(r))).join('');
+workspace.innerHTML=`<header class="top"><div class="top-inner"><button class="logo" data-route="home" aria-label="БРИФ, главная">${brand}</button><nav class="nav" aria-label="Основные разделы">${navigation()}</nav><div class="tools"><a class="ghost" href="/registration.html">${I('user')}<span>Аккаунт</span></a></div></div></header><main class="wrap"><div class="crumb"><span>БРИФ / Рабочее пространство</span><span class="right" id="connection" role="status">Подключение</span></div><div id="work" aria-busy="true"><p>Проверяем сессию…</p></div><footer class="footer"><span>БРИФ · Университетское пространство</span><span>Изолированный синтетический стенд</span></footer></main><nav class="mobile-nav" aria-label="Мобильные разделы">${navigation()}</nav>`;
+const root=$('#work'), modal=$('#modal');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const states={assigned:'Назначена',in_progress:'В работе',review:'На проверке',done:'Выполнена',declined:'Отказ',cancelled:'Отменена'};
 const label=s=>states[s]||'Неизвестный статус';
 const badge=s=>'<span class="pill" data-status="'+esc(label(s))+'">'+esc(label(s))+'</span>';
-let orgId,context,route='projects',rows=[],cursor=null,busy=false,selected=null,projects=[],members=[];
+let orgId,context,route='home',rows=[],cursor=null,busy=false,selected=null,projects=[],members=[];
 let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
@@ -20,7 +26,7 @@ const nameDir=id=>context.directions?.find(d=>d.id===id)?.name||'Направл�
 const niceDate=v=>v?new Date(v).toLocaleString('ru-RU'):'Без срока';
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];projects=[];members=[];selected=null;context=null;modal.close();
+   rows=[];projects=[];members=[];historyRows=[];chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?'Поручение изменено другим участником. Обновите данные перед новым действием.':'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -31,7 +37,10 @@ function showDialog(title,body){
 }
 function render(){
  root.setAttribute('aria-busy','false');
- for(const b of document.querySelectorAll('[data-route]')){b.classList.toggle('active',b.dataset.route===route);if(b.dataset.route===route)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
+ for(const b of document.querySelectorAll('nav [data-route]')){b.classList.toggle('active',b.dataset.route===route);if(b.dataset.route===route)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
+ if(route==='home'){
+  renderHome();return;
+ }
  const title=route==='projects'?'Проекты':'Поручения';
  const add=manager()?'<button class="btn" data-action="create">'+(route==='projects'?'Новый проект':'Новое поручение')+'</button>':'';
  const list=rows.length?rows.map(row=>route==='projects'
@@ -40,11 +49,21 @@ function render(){
  :'<p class="empty">Нет записей на этой странице.</p>';
  root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>Данные PostgreSQL через Rust API</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div><section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section><div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
 }
+function renderHome(){
+ const unfinished=rows.filter(r=>!['done','declined','cancelled'].includes(r.state));
+ const next=unfinished.find(r=>r.performers.some(p=>p.id===context.userId&&['assigned','in_progress'].includes(p.state)))||unfinished[0];
+ const done=rows.filter(r=>r.state==='done').length;
+ const action=next?'<button class="focus-action" data-action="detail" data-id="'+esc(next.id)+'">Открыть поручение '+I('arrow')+'</button>':'<button class="focus-action" data-route="projects">К проектам '+I('arrow')+'</button>';
+ root.innerHTML=`<div class="page-head home-head"><div><div class="eyebrow"><span class="date-dot"></span> ЛИЧНАЯ ПОВЕСТКА</div><h1>Мой день<span class="heading-point">.</span></h1><p>Все важное из твоих проектов и команды.</p></div><div class="home-head-actions"><button class="ghost" data-action="reload">Обновить</button><button class="btn" data-route="tasks">Мои задачи</button></div></div>
+ <div class="unified-overview"><section class="focus-card"><div class="focus-copy"><span class="focus-label"><i></i> В ФОКУСЕ</span><h2>${esc(next?.title||'Нет активных поручений на этой странице')}</h2><p>${next?esc(niceDate(next.due_at)):'Открой список задач или проектов.'}</p>${action}</div><div class="focus-graphic" aria-hidden="true"><span class="orbit-line orbit-1"></span><span class="orbit-line orbit-2"></span><span class="orbit-line orbit-3"></span><span class="orbit-bead bead1"></span><span class="orbit-bead bead2"></span><span class="orbit-bead bead3"></span><span class="orbit-core">${I('task')}</span></div><div class="focus-index">01 <span>/</span> БРИФ</div></section>
+ <section class="panel day-summary"><div class="summary-top"><div><div class="eyebrow">МОЯ АКТИВНОСТЬ</div><h2>Личный обзор</h2></div></div><div class="summary-numbers"><button data-route="tasks"><b>${rows.length}</b><span>поручений на странице</span>${I('chev')}</button><button data-route="tasks"><b>${unfinished.length}</b><span>активных на странице</span>${I('chev')}</button><button data-route="tasks"><b>${done}</b><span>завершено на странице</span>${I('chev')}</button></div><div class="summary-foot">Показатели только по первой странице, без оценки общей продуктивности.</div></section></div>
+ <div class="home-main"><section class="panel day-tasks"><div class="panel-head"><h2>Мои поручения</h2><button class="text-btn" data-route="tasks">Все задачи</button></div>${rows.map(row=>'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button>'+badge(row.state)+'</div>').join('')||'<p class="empty">Нет записей.</p>'}</section><section class="panel panel-pad"><h2>Сегодня</h2><p class="muted">Календарь и сообщения пока не подключены к серверу.</p><button class="ghost" data-route="projects">Все проекты</button></section></div>`;
+}
 async function load(){
  if(!active())return;
  const args={after:cursor};
  if(route==='tasks')args.projectId=selected;
- rows=await call('work/'+route,args);
+ rows=route==='home'?await call('work/tasks',{mine:true,pageSize:10}):await call('work/'+route,args);
  if(!Array.isArray(rows))throw Error('Invalid page');
  render();
 }
@@ -130,10 +149,10 @@ async function exclusive(fn){
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
  const a=b.dataset.action;
- if(a==='close'){modal.close();return}
+ if(a==='close'){if(!busy){modal.close();modal.replaceChildren()}return}
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){route=b.dataset.route;selected=null;cursor=null;modal.close();await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;modal.close();await load();return}
   if(a==='reload'){await load();return}
   if(a==='first'||a==='all'||a==='next'){if(a==='all')selected=null;cursor=a==='next'?rows.at(-1)?.id:null;await load();return}
   if(a==='project'){route='tasks';selected=b.dataset.id;cursor=null;await load();return}
@@ -158,7 +177,7 @@ document.addEventListener('submit',e=>{
   if(f.id==='create-project'){
     await call('work/create-project',{projectId:crypto.randomUUID(),directionId:get('direction'),title:get('title')});route='projects';
   }else{
-    const assignees=data.getAll('assignees');if(!assignees.length){notice('Выберите исполнителей');return}
+    const assignees=data.getAll('assignees');if(assignees.length>30){notice('Не более 30 исполнителей');return}if(!assignees.length){notice('Выберите исполнителей');return}
     const due=get('due')?new Date(get('due')).toISOString().replace('.000Z','Z'):null;
     await call('work/create-task',{taskId:crypto.randomUUID(),projectId:get('project'),title:get('title'),description:get('description'),assignees,due});route='tasks';selected=get('project');
   }
