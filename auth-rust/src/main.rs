@@ -61,7 +61,9 @@ fn configuration() -> Result<App, &'static str> {
             }
             let read = |name| env::var(name).map_err(|_| "missing integration configuration");
             let url = loopback_origin(&read("BRIEF_AUTH_URL")?)?;
-            let origin = loopback_origin(&read("BRIEF_ORIGIN")?)?.origin().ascii_serialization();
+            let origin = loopback_origin(&read("BRIEF_ORIGIN")?)?
+                .origin()
+                .ascii_serialization();
             let org = Uuid::parse_str(&read("BRIEF_ORG_ID")?).map_err(|_| "invalid org")?;
             let ca = std::fs::read(read("BRIEF_AUTH_CA_FILE")?).map_err(|_| "invalid CA file")?;
             let ca = reqwest::Certificate::from_pem(&ca).map_err(|_| "invalid CA")?;
@@ -78,20 +80,35 @@ fn configuration() -> Result<App, &'static str> {
                 .add_root_certificate(ca)
                 .build()
                 .map_err(|_| "TLS client configuration failed")?;
-            Some(Provider { client, url, public_key: key, origin, org })
+            Some(Provider {
+                client,
+                url,
+                public_key: key,
+                origin,
+                org,
+            })
         }
         _ => return Err("production authentication is not enabled"),
     };
-    Ok(App { provider, permits: Arc::new(Semaphore::new(32)) })
+    Ok(App {
+        provider,
+        permits: Arc::new(Semaphore::new(32)),
+    })
 }
 
 fn reply(status: u16, body: Value, cookies: Vec<String>) -> Response {
     let mut response = (
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         Json(body),
-    ).into_response();
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     for cookie in cookies {
         if let Ok(value) = HeaderValue::from_str(&cookie) {
             response.headers_mut().append(header::SET_COOKIE, value);
@@ -115,8 +132,10 @@ fn auth_failed(status: u16, code: &str) -> Response {
     reply(status, json!({"error":code}), clear())
 }
 fn token_valid(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 3800
-        && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c,b'-'|b'_'|b'.'|b'~'))
+    !s.is_empty()
+        && s.len() <= 3800
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'~'))
 }
 fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut found = None;
@@ -141,9 +160,15 @@ fn exact_origin(headers: &HeaderMap, origin: &str) -> bool {
 }
 fn json_type(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all(header::CONTENT_TYPE).iter();
-    values.next().and_then(|v| v.to_str().ok()).is_some_and(|v| {
-        v.split(';').next().is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
-    }) && values.next().is_none()
+    values
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
+        })
+        && values.next().is_none()
 }
 fn field<'a>(body: &'a Value, key: &str) -> &'a str {
     body.get(key).and_then(Value::as_str).unwrap_or("")
@@ -153,8 +178,11 @@ fn email_valid(email: &str) -> bool {
         return false;
     }
     email.split_once('@').is_some_and(|(local, domain)| {
-        !local.is_empty() && !domain.contains('@')
-            && domain.split_once('.').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+        !local.is_empty()
+            && !domain.contains('@')
+            && domain
+                .split_once('.')
+                .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
     })
 }
 fn password_ok(value: &str, email: &str) -> bool {
@@ -180,7 +208,9 @@ struct ProviderReply {
     body: Value,
 }
 impl ProviderReply {
-    fn ok(&self) -> bool { (200..300).contains(&self.status) }
+    fn ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
 }
 impl Provider {
     async fn request(
@@ -192,48 +222,88 @@ impl Provider {
     ) -> Result<ProviderReply, ()> {
         // path values are fixed call sites. Never accept provider URL/path from the request.
         let url = self.url.join(path).map_err(|_| ())?;
-        let mut request = self.client.request(method, url).header("apikey", &self.public_key);
+        let mut request = self
+            .client
+            .request(method, url)
+            .header("apikey", &self.public_key);
         if let Some(token) = token {
-            if !token_valid(token) { return Err(()); }
+            if !token_valid(token) {
+                return Err(());
+            }
             request = request.bearer_auth(token);
         }
-        if let Some(body) = body { request = request.json(&body); }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
         let mut response = request.send().await.map_err(|_| ())?;
         let status = response.status().as_u16();
-        if response.content_length().is_some_and(|size| size > MAX_PROVIDER as u64) {
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_PROVIDER as u64)
+        {
             return Err(());
         }
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
-            if chunk.len() > MAX_PROVIDER - data.len() { return Err(()); }
+            if chunk.len() > MAX_PROVIDER - data.len() {
+                return Err(());
+            }
             data.extend_from_slice(&chunk);
         }
         let body = serde_json::from_slice(&data).unwrap_or(Value::Null);
         Ok(ProviderReply { status, body })
     }
-    async fn post(&self, path: &str, body: Value, token: Option<&str>) -> Result<ProviderReply, ()> {
-        self.request(reqwest::Method::POST, path, Some(body), token).await
+    async fn post(
+        &self,
+        path: &str,
+        body: Value,
+        token: Option<&str>,
+    ) -> Result<ProviderReply, ()> {
+        self.request(reqwest::Method::POST, path, Some(body), token)
+            .await
     }
     async fn identity(&self, token: &str) -> Result<Option<Value>, ()> {
-        let r = self.request(reqwest::Method::GET, "/auth/v1/user", None, Some(token)).await?;
-        if r.status >= 500 { return Err(()); }
+        let r = self
+            .request(reqwest::Method::GET, "/auth/v1/user", None, Some(token))
+            .await?;
+        if r.status >= 500 {
+            return Err(());
+        }
         Ok((r.ok() && verified_user(&r.body).is_some()).then_some(r.body))
     }
     async fn revoke(&self, token: &str, global: bool) -> bool {
-        let path = if global { "/auth/v1/logout?scope=global" } else { "/auth/v1/logout?scope=local" };
-        self.post(path, json!({}), Some(token)).await.is_ok_and(|r| r.ok())
+        let path = if global {
+            "/auth/v1/logout?scope=global"
+        } else {
+            "/auth/v1/logout?scope=local"
+        };
+        self.post(path, json!({}), Some(token))
+            .await
+            .is_ok_and(|r| r.ok())
     }
     async fn session_cookies(&self, r: &ProviderReply) -> Result<Option<Vec<String>>, ()> {
-        if !r.ok() { return Ok(None); }
+        if !r.ok() {
+            return Ok(None);
+        }
         let access = field(&r.body, "access_token");
         let refresh = field(&r.body, "refresh_token");
-        let seconds = r.body.get("expires_in").and_then(Value::as_u64).unwrap_or(0).min(3600);
-        if !token_valid(access) || !token_valid(refresh) || seconds == 0 { return Ok(None); }
+        let seconds = r
+            .body
+            .get("expires_in")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(3600);
+        if !token_valid(access) || !token_valid(refresh) || seconds == 0 {
+            return Ok(None);
+        }
         if self.identity(access).await?.is_none() {
             self.revoke(access, false).await;
             return Ok(None);
         }
-        Ok(Some(vec![cookie(ACCESS, access, seconds), cookie(REFRESH, refresh, 604800)]))
+        Ok(Some(vec![
+            cookie(ACCESS, access, seconds),
+            cookie(REFRESH, refresh, 604800),
+        ]))
     }
 }
 
@@ -244,142 +314,256 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     if path == "/api/config" {
         if method != Method::GET {
             let mut r = error(405, "method");
-            r.headers_mut().insert(header::ALLOW, HeaderValue::from_static("GET"));
+            r.headers_mut()
+                .insert(header::ALLOW, HeaderValue::from_static("GET"));
             return r;
         }
         return match &app.provider {
-            Some(p) => reply(200, json!({"registrationEnabled":true,"organizationId":p.org.to_string(),"environment":"synthetic-loopback","authEngine":"rust-http-v1"}), vec![]),
-            None => reply(200, json!({"registrationEnabled":false,"environment":"qa","release":"0.8.0","authEngine":"disabled"}), vec![]),
+            Some(p) => reply(
+                200,
+                json!({"registrationEnabled":true,"organizationId":p.org.to_string(),"environment":"synthetic-loopback","authEngine":"rust-http-v1"}),
+                vec![],
+            ),
+            None => reply(
+                200,
+                json!({"registrationEnabled":false,"environment":"qa","release":"0.8.0","authEngine":"disabled"}),
+                vec![],
+            ),
         };
     }
-    let Some(provider) = app.provider.as_ref() else { return error(503, "registration_disabled") };
+    let Some(provider) = app.provider.as_ref() else {
+        return error(503, "registration_disabled");
+    };
     if path == "/api/auth/session" && method == Method::GET {
         if headers.contains_key(header::ORIGIN) && !exact_origin(&headers, &provider.origin) {
             return error(403, "origin");
         }
-        let Some(_permit) = app.permits.try_acquire().ok() else { return error(429, "try_later") };
+        let Some(_permit) = app.permits.try_acquire().ok() else {
+            return error(429, "try_later");
+        };
         return match read_cookie(&headers, ACCESS) {
             Some(token) => match provider.identity(&token).await {
-                Ok(Some(user)) => reply(200, json!({"authenticated":true,"id":field(&user,"id")}), vec![]),
-                Ok(None) => reply(401,json!({"authenticated":false}),vec![]),
+                Ok(Some(user)) => reply(
+                    200,
+                    json!({"authenticated":true,"id":field(&user,"id")}),
+                    vec![],
+                ),
+                Ok(None) => reply(401, json!({"authenticated":false}), vec![]),
                 Err(_) => unavailable(),
             },
-            None => reply(401,json!({"authenticated":false}),vec![]),
+            None => reply(401, json!({"authenticated":false}), vec![]),
         };
     }
-    if method != Method::POST { return error(405, "method"); }
-    if !exact_origin(&headers,&provider.origin) || !json_type(&headers) {
+    if method != Method::POST {
+        return error(405, "method");
+    }
+    if !exact_origin(&headers, &provider.origin) || !json_type(&headers) {
         return error(403, "origin_or_type");
     }
-    if !matches!(path.as_str(), "/api/auth/signup" | "/api/auth/login" | "/api/auth/refresh"
-        | "/api/auth/logout" | "/api/auth/recovery" | "/api/auth/reset") {
+    if !matches!(
+        path.as_str(),
+        "/api/auth/signup"
+            | "/api/auth/login"
+            | "/api/auth/refresh"
+            | "/api/auth/logout"
+            | "/api/auth/recovery"
+            | "/api/auth/reset"
+    ) {
         return error(404, "not_found");
     }
-    let Some(_permit) = app.permits.try_acquire().ok() else { return error(429, "try_later") };
-    let bytes = match tokio::time::timeout(Duration::from_secs(5), to_bytes(req.into_body(),MAX_BODY)).await {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(_)) => return error(413, "body_too_large"),
-        Err(_) => return error(408, "body_timeout"),
+    let Some(_permit) = app.permits.try_acquire().ok() else {
+        return error(429, "try_later");
     };
+    let bytes =
+        match tokio::time::timeout(Duration::from_secs(5), to_bytes(req.into_body(), MAX_BODY))
+            .await
+        {
+            Ok(Ok(bytes)) => bytes,
+            Ok(Err(_)) => return error(413, "body_too_large"),
+            Err(_) => return error(408, "body_timeout"),
+        };
     let body: Value = match serde_json::from_slice::<Value>(&bytes) {
         Ok(v) if v.is_object() => v,
-        _ => return error(400,"body"),
+        _ => return error(400, "body"),
     };
-    let email = field(&body,"email").trim().to_lowercase();
-    let password = field(&body,"password");
-    let token = read_cookie(&headers,ACCESS);
-    let refresh = read_cookie(&headers,REFRESH);
+    let email = field(&body, "email").trim().to_lowercase();
+    let password = field(&body, "password");
+    let token = read_cookie(&headers, ACCESS);
+    let refresh = read_cookie(&headers, REFRESH);
     match path.as_str() {
         "/api/auth/signup" => {
-            if !email_valid(&email) || !password_ok(password,&email) {
-                return error(400,"invalid_credentials");
+            if !email_valid(&email) || !password_ok(password, &email) {
+                return error(400, "invalid_credentials");
             }
-            let r = match provider.post("/auth/v1/signup",json!({"email":email,"password":password}),None).await {
-                Ok(r) => r, Err(_) => return unavailable(),
+            let r = match provider
+                .post(
+                    "/auth/v1/signup",
+                    json!({"email":email,"password":password}),
+                    None,
+                )
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => return unavailable(),
             };
-            if r.status == 429 { return error(429,"signup_failed"); }
-            if r.status >= 500 { return unavailable(); }
-            if !r.ok() { return error(400,"signup_failed"); }
-            if !field(&r.body,"access_token").is_empty() {
-                provider.revoke(field(&r.body,"access_token"),false).await;
-                return auth_failed(503,"email_confirmation_not_enforced");
+            if r.status == 429 {
+                return error(429, "signup_failed");
             }
-            if !r.body.is_object() { return unavailable(); }
-            reply(202,json!({"status":"email_confirmation_required"}),vec![])
+            if r.status >= 500 {
+                return unavailable();
+            }
+            if !r.ok() {
+                return error(400, "signup_failed");
+            }
+            if !field(&r.body, "access_token").is_empty() {
+                provider.revoke(field(&r.body, "access_token"), false).await;
+                return auth_failed(503, "email_confirmation_not_enforced");
+            }
+            if !r.body.is_object() {
+                return unavailable();
+            }
+            reply(202, json!({"status":"email_confirmation_required"}), vec![])
         }
         "/api/auth/login" | "/api/auth/refresh" => {
             let login = path.ends_with("/login");
             let (endpoint, data) = if login {
-                if !email_valid(&email) || !(1..=128).contains(&password.chars().count()) || password.trim().is_empty() {
-                    return error(400,"invalid_credentials");
+                if !email_valid(&email)
+                    || !(1..=128).contains(&password.chars().count())
+                    || password.trim().is_empty()
+                {
+                    return error(400, "invalid_credentials");
                 }
-                ("/auth/v1/token?grant_type=password", json!({"email":email,"password":password}))
+                (
+                    "/auth/v1/token?grant_type=password",
+                    json!({"email":email,"password":password}),
+                )
             } else {
-                let Some(refresh) = refresh else { return auth_failed(401,"session_required") };
-                ("/auth/v1/token?grant_type=refresh_token", json!({"refresh_token":refresh}))
+                let Some(refresh) = refresh else {
+                    return auth_failed(401, "session_required");
+                };
+                (
+                    "/auth/v1/token?grant_type=refresh_token",
+                    json!({"refresh_token":refresh}),
+                )
             };
-            let r = match provider.post(endpoint,data,None).await {
-                Ok(r) => r, Err(_) => return unavailable(),
+            let r = match provider.post(endpoint, data, None).await {
+                Ok(r) => r,
+                Err(_) => return unavailable(),
             };
-            if r.status == 429 { return auth_failed(429,"auth_failed"); }
-            if r.status >= 500 { return unavailable(); }
+            if r.status == 429 {
+                return auth_failed(429, "auth_failed");
+            }
+            if r.status >= 500 {
+                return unavailable();
+            }
             match provider.session_cookies(&r).await {
-                Ok(Some(cookies)) => reply(200,json!({"authenticated":true}),cookies),
-                Ok(None) => auth_failed(401,"auth_failed"),
+                Ok(Some(cookies)) => reply(200, json!({"authenticated":true}), cookies),
+                Ok(None) => auth_failed(401, "auth_failed"),
                 Err(_) => unavailable(),
             }
         }
         "/api/auth/logout" => {
             let revoked = match token {
-                Some(token) => provider.revoke(&token,false).await,
+                Some(token) => provider.revoke(&token, false).await,
                 None => false,
             };
-            reply(200,json!({"authenticated":false,"providerRevocationConfirmed":revoked}),clear())
+            reply(
+                200,
+                json!({"authenticated":false,"providerRevocationConfirmed":revoked}),
+                clear(),
+            )
         }
         "/api/auth/recovery" => {
-            if !email_valid(&email) { return error(400,"invalid_email"); }
-            let r = match provider.post("/auth/v1/recover",json!({"email":email}),None).await {
-                Ok(r) => r, Err(_) => return unavailable(),
+            if !email_valid(&email) {
+                return error(400, "invalid_email");
+            }
+            let r = match provider
+                .post("/auth/v1/recover", json!({"email":email}), None)
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => return unavailable(),
             };
-            if r.status == 429 { return error(429,"try_later"); }
-            if r.status >= 500 { return unavailable(); }
-            reply(202,json!({"status":"recovery_requested"}),vec![])
+            if r.status == 429 {
+                return error(429, "try_later");
+            }
+            if r.status >= 500 {
+                return unavailable();
+            }
+            reply(202, json!({"status":"recovery_requested"}), vec![])
         }
         "/api/auth/reset" => {
-            let code = field(&body,"code");
-            if !email_valid(&email) { return error(400,"invalid_email"); }
-            if !(6..=10).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_digit()) || !password_ok(password,&email) {
-                return error(400,"recovery_failed");
+            let code = field(&body, "code");
+            if !email_valid(&email) {
+                return error(400, "invalid_email");
             }
-            let r = match provider.post("/auth/v1/verify",json!({"type":"recovery","email":email,"token":code}),None).await {
-                Ok(r) => r, Err(_) => return unavailable(),
+            if !(6..=10).contains(&code.len())
+                || !code.bytes().all(|b| b.is_ascii_digit())
+                || !password_ok(password, &email)
+            {
+                return error(400, "recovery_failed");
+            }
+            let r = match provider
+                .post(
+                    "/auth/v1/verify",
+                    json!({"type":"recovery","email":email,"token":code}),
+                    None,
+                )
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => return unavailable(),
             };
-            if r.status == 429 { return error(429,"try_later"); }
-            if r.status >= 500 { return unavailable(); }
-            let recovery = field(&r.body,"access_token");
-            if !r.ok() || !token_valid(recovery) { return error(400,"recovery_failed"); }
+            if r.status == 429 {
+                return error(429, "try_later");
+            }
+            if r.status >= 500 {
+                return unavailable();
+            }
+            let recovery = field(&r.body, "access_token");
+            if !r.ok() || !token_valid(recovery) {
+                return error(400, "recovery_failed");
+            }
             let changed = match provider.identity(recovery).await {
-                Ok(Some(user)) if field(&user,"email").trim().eq_ignore_ascii_case(&email) => {
-                    provider.request(reqwest::Method::PUT,"/auth/v1/user",Some(json!({"password":password})),Some(recovery)).await.is_ok_and(|r|r.ok())
+                Ok(Some(user)) if field(&user, "email").trim().eq_ignore_ascii_case(&email) => {
+                    provider
+                        .request(
+                            reqwest::Method::PUT,
+                            "/auth/v1/user",
+                            Some(json!({"password":password})),
+                            Some(recovery),
+                        )
+                        .await
+                        .is_ok_and(|r| r.ok())
                 }
                 _ => false,
             };
-            let revoked = provider.revoke(recovery,changed).await;
-            if !changed { return error(400,"recovery_failed"); }
-            reply(200,json!({"passwordChanged":true,"providerRevocationConfirmed":revoked}),clear())
+            let revoked = provider.revoke(recovery, changed).await;
+            if !changed {
+                return error(400, "recovery_failed");
+            }
+            reply(
+                200,
+                json!({"passwordChanged":true,"providerRevocationConfirmed":revoked}),
+                clear(),
+            )
         }
-        _ => error(404,"not_found"),
+        _ => error(404, "not_found"),
     }
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = configuration()?;
-    let port = env::var("PORT").unwrap_or_else(|_|"8081".into()).parse::<u16>()?;
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127,0,0,1],port))).await?;
+    let port = env::var("PORT")
+        .unwrap_or_else(|_| "8081".into())
+        .parse::<u16>()?;
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
     // Never log credentials, URLs from requests, cookies, tokens or provider bodies.
-    axum::serve(listener,Router::new().fallback(handle).with_state(app))
-        .with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; })
+    axum::serve(listener, Router::new().fallback(handle).with_state(app))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
         .await?;
     Ok(())
 }
@@ -389,9 +573,9 @@ mod tests {
     use super::*;
     #[test]
     fn password_and_email_policy() {
-        assert!(password_ok("a-long-unique-passphrase","x@example.invalid"));
-        assert!(!password_ok("123456789012345","x@example.invalid"));
-        assert!(!password_ok("aaaaaaaaaaaaaaa","x@example.invalid"));
+        assert!(password_ok("a-long-unique-passphrase", "x@example.invalid"));
+        assert!(!password_ok("123456789012345", "x@example.invalid"));
+        assert!(!password_ok("aaaaaaaaaaaaaaa", "x@example.invalid"));
         assert!(email_valid("x@example.invalid"));
         assert!(!email_valid("a@@example.invalid"));
         assert!(!email_valid("a b@example.invalid"));
@@ -399,7 +583,13 @@ mod tests {
     #[test]
     fn loopback_configuration_rejects_external_and_credentials() {
         assert!(loopback_origin("https://127.0.0.1:8443").is_ok());
-        for url in ["http://127.0.0.1:8443","https://example.invalid:8443","https://user@127.0.0.1:8443","https://127.0.0.1:8443/path","https://127.0.0.1:8443/?x=1"] {
+        for url in [
+            "http://127.0.0.1:8443",
+            "https://example.invalid:8443",
+            "https://user@127.0.0.1:8443",
+            "https://127.0.0.1:8443/path",
+            "https://127.0.0.1:8443/?x=1",
+        ] {
             assert!(loopback_origin(url).is_err());
         }
     }
@@ -413,25 +603,44 @@ mod tests {
     #[test]
     fn duplicate_and_unsafe_cookies_are_denied() {
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE,HeaderValue::from_static("__Host-brief_access=sample; x=y"));
-        assert_eq!(read_cookie(&h,ACCESS).as_deref(),Some("sample"));
-        h.append(header::COOKIE,HeaderValue::from_static("__Host-brief_access=other"));
-        assert!(read_cookie(&h,ACCESS).is_none());
+        h.insert(
+            header::COOKIE,
+            HeaderValue::from_static("__Host-brief_access=sample; x=y"),
+        );
+        assert_eq!(read_cookie(&h, ACCESS).as_deref(), Some("sample"));
+        h.append(
+            header::COOKIE,
+            HeaderValue::from_static("__Host-brief_access=other"),
+        );
+        assert!(read_cookie(&h, ACCESS).is_none());
         assert!(!token_valid("abc; Path=/"));
         assert!(!token_valid(""));
         assert!(!token_valid(&"x".repeat(3801)));
-        assert!(clear().iter().all(|s|s.contains("Max-Age=0; HttpOnly; Secure; SameSite=Strict")));
+        assert!(
+            clear()
+                .iter()
+                .all(|s| s.contains("Max-Age=0; HttpOnly; Secure; SameSite=Strict"))
+        );
     }
     #[test]
     fn rejects_duplicate_origins_and_wrong_media_type() {
         let mut h = HeaderMap::new();
-        h.insert(header::ORIGIN,HeaderValue::from_static("https://127.0.0.1:8443"));
-        h.insert(header::CONTENT_TYPE,HeaderValue::from_static("application/json; charset=utf-8"));
-        assert!(exact_origin(&h,"https://127.0.0.1:8443"));
+        h.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://127.0.0.1:8443"),
+        );
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        assert!(exact_origin(&h, "https://127.0.0.1:8443"));
         assert!(json_type(&h));
-        h.append(header::ORIGIN,HeaderValue::from_static("https://other.invalid"));
-        assert!(!exact_origin(&h,"https://127.0.0.1:8443"));
-        h.insert(header::CONTENT_TYPE,HeaderValue::from_static("text/plain"));
+        h.append(
+            header::ORIGIN,
+            HeaderValue::from_static("https://other.invalid"),
+        );
+        assert!(!exact_origin(&h, "https://127.0.0.1:8443"));
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
         assert!(!json_type(&h));
     }
 }

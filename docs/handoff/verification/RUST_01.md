@@ -2,7 +2,7 @@
 
 Исходный релиз: 512837e51dacecf68a16a237d5e1c19fe5f5c523. Ветка codex/unified-rust-v07.
 
-Preview: https://brief-4hih449dg-richard-alabama-3123.vercel.app/ (READY, Vercel dpl_A8bcrQ6C9TkmaGh3NjxNvr1wdhsN, не production).
+Preview: https://brief-4hih449dg-richard-alabama-3123.vercel.app/ (READY, не production).
 
 - [BRIEF Rust core](https://github.com/dimkazantsev/Brief/actions/runs/49925358303): success. Rust 1.85.1, fmt/clippy, 6 нативных тестов, 4 WASM теста. WASM 572 байта. Сравнение геометрии четырех областей главной с исходным утвержденным HTML, реальный HTTP, изменение статуса одного исполнителя, навигация и отсутствие горизонтального переполнения: 320, 393, 768, 1024, 1440 px, 5/5.
 - [Регрессии существующего проекта](https://github.com/dimkazantsev/Brief/actions/runs/49925358225): success.

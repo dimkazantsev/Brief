@@ -18,10 +18,7 @@ jobs:
       - name: Compile and test Rust
         working-directory: auth-rust
         run: |
-          cargo +1.85.1 fmt --all
-          echo 'BEGIN_BRIEF_FORMATTED_SOURCE'
-          base64 -w 100 src/main.rs
-          echo 'END_BRIEF_FORMATTED_SOURCE'
+          cargo +1.85.1 fmt --all -- --check
           cargo +1.85.1 clippy --locked --all-targets -- -D warnings
           cargo +1.85.1 test --locked
           cargo +1.85.1 build --locked
