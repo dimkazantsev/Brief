@@ -105,9 +105,200 @@ pub(super) fn parse(raw: &str) -> Option<Vec<Value>> {
     (!output.is_empty()).then_some(output)
 }
 
+
+// Convert dates to an ordinal relative to 2000-01-01. The SQL import uses
+// Asia/Barnaul; the observed AltSU feed labels the same UTC+07 campus time
+// Asia/Krasnoyarsk. Dates, not the feed's event order, select the requested week.
+fn ordinal(s: &str) -> Option<u32> {
+    if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let y: u32 = s[..4].parse().ok()?;
+    let m: usize = s[4..6].parse().ok()?;
+    let d: u32 = s[6..].parse().ok()?;
+    if !(2000..=2100).contains(&y) || !(1..=12).contains(&m) {
+        return None;
+    }
+    let leap = |year: u32| year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let months = [31, 28 + u32::from(leap(y)), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1..=months[m - 1]).contains(&d) {
+        return None;
+    }
+    let years: u32 = (2000..y).map(|year| 365 + u32::from(leap(year))).sum();
+    Some(years + months[..m - 1].iter().sum::<u32>() + d - 1)
+}
+
+fn campus_stamp(s: &str) -> Option<(u32, String)> {
+    if s.len() != 15
+        || !s.is_ascii()
+        || s.as_bytes()[8] != b'T'
+        || &s[13..] != "00"
+        || !s[9..13].bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let clock = format!("{}:{}", &s[9..11], &s[11..13]);
+    time(&clock).then_some((ordinal(&s[..8])?, clock))
+}
+
+fn ics_text(s: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next()? {
+                '\\' => out.push('\\'),
+                ',' => out.push(','),
+                ';' => out.push(';'),
+                _ => return None,
+            }
+        } else if c.is_control() {
+            return None;
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out.trim().to_owned())
+}
+
+// Strict subset of the official public AltSU export, not a generic RFC5545 parser.
+// All events are checked before the selected week's nonempty snapshot is returned.
+pub(super) fn parse_asu_ics(raw: &str, group: &str, week: &str) -> Option<Vec<Value>> {
+    use std::collections::HashMap;
+    if raw.len() > 48 * 1024 || raw.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
+        return None;
+    }
+    if week.len() != 10 || !week.is_ascii() || &week[4..5] != "-" || &week[7..8] != "-" {
+        return None;
+    }
+    let monday = ordinal(&week.replace('-', ""))?;
+    if (monday + 5) % 7 != 0 {
+        return None;
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix(' ').or_else(|| line.strip_prefix('\t')) {
+            lines.last_mut()?.push_str(rest);
+        } else {
+            lines.push(line.to_owned());
+        }
+    }
+    if lines.first()?.as_str() != "BEGIN:VCALENDAR" || lines.last()?.as_str() != "END:VCALENDAR" {
+        return None;
+    }
+    let expected_name = format!("Группа {group}, АлтГУ");
+    let mut header = HashSet::new();
+    let mut uids = HashSet::new();
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
+    let mut event: Option<HashMap<&str, &str>> = None;
+    let mut zone = false;
+    let mut zone_seen = false;
+    let mut standard = false;
+    for line in &lines[1..lines.len() - 1] {
+        match line.as_str() {
+            "BEGIN:VTIMEZONE" if event.is_none() && !zone && !zone_seen => {
+                zone = true;
+                zone_seen = true;
+            }
+            "END:VTIMEZONE" if zone && !standard => zone = false,
+            "BEGIN:STANDARD" if zone && !standard => standard = true,
+            "END:STANDARD" if zone && standard => standard = false,
+            "BEGIN:VEVENT" if !zone && event.is_none() => event = Some(HashMap::new()),
+            "END:VEVENT" if !zone => {
+                let fields = event.take()?;
+                if fields.get("STATUS") != Some(&"CONFIRMED") {
+                    return None;
+                }
+                let uid = *fields.get("UID")?;
+                if uid.is_empty() || !uids.insert(uid) || uids.len() > 200 {
+                    return None;
+                }
+                let (date, start) = campus_stamp(fields.get("DTSTART;TZID=Asia/Krasnoyarsk")?)?;
+                let (end_date, end) = campus_stamp(fields.get("DTEND;TZID=Asia/Krasnoyarsk")?)?;
+                if date != end_date || start >= end {
+                    return None;
+                }
+                let mut title = ics_text(fields.get("SUMMARY")?)?;
+                let location = ics_text(fields.get("LOCATION")?)?;
+                if let Some(rest) = title.strip_prefix(&format!("{start} ")) {
+                    title = rest.to_owned();
+                }
+                if !location.is_empty() {
+                    if let Some(rest) = title.strip_suffix(&format!(" ({location})")) {
+                        title = rest.to_owned();
+                    }
+                }
+                if !(2..=150).contains(&title.chars().count()) || location.chars().count() > 150 {
+                    return None;
+                }
+                if (monday..monday + 7).contains(&date) {
+                    let day = date - monday + 1;
+                    if rows.len() >= 40 || !seen.insert((day, start.clone(), end.clone(), title.clone(), location.clone())) {
+                        return None;
+                    }
+                    rows.push(json!({"day":day,"start":start,"end":end,"title":title,"location":location}));
+                }
+            }
+            _ => {
+                let (key, val) = line.split_once(':')?;
+                if zone {
+                    if !matches!(key, "TZID" | "X-LIC-LOCATION" | "TZOFFSETFROM" | "TZOFFSETTO" | "TZNAME" | "DTSTART") {
+                        return None;
+                    }
+                    if matches!(key, "TZID" | "X-LIC-LOCATION") && val != "Asia/Krasnoyarsk" {
+                        return None;
+                    }
+                    if matches!(key, "TZOFFSETFROM" | "TZOFFSETTO") && val != "+0700" {
+                        return None;
+                    }
+                } else if let Some(fields) = event.as_mut() {
+                    if !matches!(key, "DTSTART;TZID=Asia/Krasnoyarsk" | "DTEND;TZID=Asia/Krasnoyarsk" | "DTSTAMP" | "UID" | "CLASS" | "DESCRIPTION" | "LOCATION" | "SEQUENCE" | "STATUS" | "SUMMARY" | "TRANSP")
+                        || fields.insert(key, val).is_some()
+                    {
+                        return None;
+                    }
+                } else {
+                    let valid = match key {
+                        "PRODID" => val == "-//Altai State University//Timetable Calendar//RU",
+                        "VERSION" => val == "2.0",
+                        "CALSCALE" => val == "GREGORIAN",
+                        "METHOD" => val == "PUBLISH",
+                        "X-WR-CALNAME" => val == expected_name,
+                        "X-WR-TIMEZONE" => val == "Asia/Krasnoyarsk",
+                        _ => false,
+                    };
+                    if !valid || !header.insert(key) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    if event.is_some() || zone || !zone_seen || header.len() != 6 || rows.is_empty() {
+        return None;
+    }
+    Some(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asu_ics_selects_one_week_and_checks_group() {
+        let head = "BEGIN:VCALENDAR\nPRODID:-//Altai State University//Timetable Calendar//RU\nVERSION:2.0\nCALSCALE:GREGORIAN\nMETHOD:PUBLISH\nX-WR-CALNAME:Группа QA, АлтГУ\nX-WR-TIMEZONE:Asia/Krasnoyarsk\nBEGIN:VTIMEZONE\nTZID:Asia/Krasnoyarsk\nX-LIC-LOCATION:Asia/Krasnoyarsk\nBEGIN:STANDARD\nTZOFFSETFROM:+0700\nTZOFFSETTO:+0700\nTZNAME:KRAST\nDTSTART:19700101T000000\nEND:STANDARD\nEND:VTIMEZONE\n";
+        let event = "BEGIN:VEVENT\nDTSTART;TZID=Asia/Krasnoyarsk:20261216T112000\nDTEND;TZID=Asia/Krasnoyarsk:20261216T125000\nUID:1\nDESCRIPTION:Ignored name\nLOCATION:04Д\nSTATUS:CONFIRMED\nSUMMARY:11:20 QA lesson (04Д)\nEND:VEVENT\n";
+        let next = event.replace("20261216", "20261221").replace("UID:1", "UID:2");
+        let raw = format!("{head}{event}{next}END:VCALENDAR");
+        let rows = parse_asu_ics(&raw, "QA", "2026-12-14").unwrap();
+        assert_eq!(rows, vec![json!({"day":3,"start":"11:20","end":"12:50","title":"QA lesson","location":"04Д"})]);
+        assert!(parse_asu_ics(&raw, "Other", "2026-12-14").is_none());
+        assert!(parse_asu_ics(&raw, "QA", "2026-12-15").is_none());
+        assert!(parse_asu_ics(&raw, "QA", "2026-12-28").is_none());
+        assert!(parse_asu_ics(&raw.replace("CONFIRMED", "CANCELLED"), "QA", "2026-12-14").is_none());
+        assert!(parse_asu_ics(&raw.replace("END:VCALENDAR", ""), "QA", "2026-12-14").is_none());
+    }
 
     #[test]
     fn strict_table_and_tsv() {

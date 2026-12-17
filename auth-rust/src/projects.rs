@@ -240,7 +240,12 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 {
                     return None;
                 }
-                parsed = timetable_parser::parse(raw.as_str()?)?;
+                let raw = raw.as_str()?;
+                parsed = if raw.starts_with("BEGIN:VCALENDAR") {
+                    timetable_parser::parse_asu_ics(raw, group, week)?
+                } else {
+                    timetable_parser::parse(raw)?
+                };
                 &parsed
             } else {
                 body.get("entries")?.as_array()?
