@@ -17,6 +17,7 @@ use uuid::Uuid;
 mod access;
 mod projects;
 mod reminder_delivery;
+mod public_qa;
 
 const ACCESS: &str = "__Host-brief_access";
 const REFRESH: &str = "__Host-brief_refresh";
@@ -35,6 +36,7 @@ struct Provider {
 struct App {
     provider: Option<Provider>,
     permits: Arc<Semaphore>,
+    public_qa: Option<Arc<public_qa::Site>>,
 }
 
 fn loopback_origin(value: &str) -> Result<Url, &'static str> {
@@ -94,9 +96,19 @@ fn configuration() -> Result<App, &'static str> {
         }
         _ => return Err("production authentication is not enabled"),
     };
+    let public_qa = if env::var("BRIEF_PUBLIC_QA").as_deref() == Ok("true") {
+        if provider.is_some() {
+            return Err("public QA must have authentication disabled");
+        }
+        let dir = env::var("BRIEF_QA_ASSET_DIR").unwrap_or_else(|_| "/app/site".into());
+        Some(Arc::new(public_qa::Site::load(std::path::Path::new(&dir))?))
+    } else {
+        None
+    };
     Ok(App {
         provider,
         permits: Arc::new(Semaphore::new(32)),
+        public_qa,
     })
 }
 
@@ -341,6 +353,11 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().clone();
     let headers = req.headers().clone();
+    if let Some(site) = &app.public_qa {
+        if let Some(response) = site.respond(&path, &method) {
+            return response;
+        }
+    }
     if path == "/api/config" {
         if method != Method::GET {
             let mut r = error(405, "method");
@@ -606,7 +623,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = env::var("PORT")
         .unwrap_or_else(|_| "8081".into())
         .parse::<u16>()?;
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
+    // Only the explicitly disabled, asset-only QA mode binds outside loopback.
+    let host = if app.public_qa.is_some() {
+        [0, 0, 0, 0]
+    } else {
+        [127, 0, 0, 1]
+    };
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from((host, port))).await?;
     let prefetch = app
         .provider
         .as_ref()

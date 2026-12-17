@@ -3,6 +3,9 @@ import {spawn,spawnSync} from 'node:child_process';
 import {createServer} from 'node:net';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const exe='auth-rust/target/debug/brief-auth';
 const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
 const port=probe.address().port;await new Promise(r=>probe.close(r));
@@ -21,3 +24,36 @@ try {
  }
  console.log('PASS default disabled, production and Vercel integration rejected');
 } finally {child.kill();}
+
+const assets=mkdtempSync(join(tmpdir(),'brief-public-qa-'));
+for(const file of ['index.html','style.css','app.mjs','rust-core.mjs','bootstrap.mjs','shell.mjs','brief_core.wasm']){
+  writeFileSync(join(assets,file),file==='brief_core.wasm'?Buffer.from([0,97,115,109,1,0,0,0]):'QA asset '+file);
+}
+const portProbe=createServer();portProbe.listen(0,'127.0.0.1');await once(portProbe,'listening');
+const qaPort=portProbe.address().port;await new Promise(r=>portProbe.close(r));
+const qaBase='http://127.0.0.1:'+qaPort;
+const qaChild=spawn(exe,[],{env:{PATH:process.env.PATH,PORT:String(qaPort),BRIEF_AUTH_MODE:'disabled',BRIEF_PUBLIC_QA:'true',BRIEF_QA_ASSET_DIR:assets},stdio:'ignore'});
+try{
+  let health;
+  for(let i=0;i<60;i++){try{health=await(await fetch(qaBase+'/healthz',{signal:AbortSignal.timeout(1000)})).json();break}catch{await delay(100)}}
+  assert.equal(health.status,'ok');
+  assert.equal(health.authEngine,'disabled');
+  for(const view of ['calendar','consult','announcements']){
+    const page=await fetch(qaBase+'/?view='+view);
+    assert.equal(page.status,200);
+    assert.equal(page.headers.get('x-robots-tag'),'noindex');
+    assert.match(await page.text(),/QA asset index.html/);
+  }
+  const cfg=await(await fetch(qaBase+'/api/config')).json();
+  assert.equal(cfg.registrationEnabled,false);
+  assert.equal(cfg.environment,'public-demo');
+  assert.equal((await fetch(qaBase+'/brief_core.wasm')).headers.get('content-type'),'application/wasm');
+  assert.equal((await fetch(qaBase+'/api/work/events',{method:'POST',body:'{}'})).status,503);
+  assert.equal((await fetch(qaBase+'/work.html')).status,404);
+  assert.equal((await fetch(qaBase+'/Cargo.toml')).status,404);
+  assert.equal((await fetch(qaBase+'/api/config',{method:'POST',body:'{}'})).status,405);
+  console.log('PASS public Rust QA host, exact assets, no registration, no connected routes, calendar preview links');
+}finally{
+  qaChild.kill();
+  rmSync(assets,{recursive:true,force:true});
+}
