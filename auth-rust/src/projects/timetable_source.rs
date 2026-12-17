@@ -137,7 +137,7 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
     let permission = match provider
         .post(
             "/rest/v1/rpc/can_moderate",
-            json!({"o":provider.org}),
+            json!({"o":provider.org.to_string()}),
             Some(token),
         )
         .await
