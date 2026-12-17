@@ -153,7 +153,7 @@ export async function browsers({dir, origin, port, running, check}) {
         await see('Мой день');
         const isolated=await run('/execute/sync',{script:"return !document.querySelector('.labbar').getBoundingClientRect().height && !performance.getEntriesByType('resource').some(x=>x.name.endsWith('/app.mjs')) && localStorage.getItem('brief-unified-demo-v1')===null && document.querySelectorAll('nav button[data-route=chats]:disabled').length===2;",args:[]},'no demo data or inactive modules');
         check(isolated,'Demo/runtime separation');
-        await workNav(heading==='Поручения'?'tasks':'projects');
+        await workNav(heading==='Мой день'?'home':heading==='Поручения'?'tasks':'projects');
         await see(heading);
         check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth <= innerWidth + 1',args:[]},'work width'),'Work overflow');
       },
