@@ -1,5 +1,10 @@
 # 00. Фактическое состояние БРИФ
 
+
+## QA 0.9.15 / подтверждено
+Кодовый SHA 44874782a61308cd1c16a77db262e6b10c81a35b. [Rust и Chrome](https://github.com/dimkazantsev/Brief/actions/runs/50026941867), [Check](https://github.com/dimkazantsev/Brief/actions/runs/50026941892), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/50026941879) success. Сервер Rust 26/26, ядро Rust 6/6, Node 55/55, PostgreSQL 17 и release scanner PASS. Тест concurrent task creation, project replay, payload conflict, unchanged performer state PASS. Повторная межсессионная сдача и геометрия 320/393/768/1024/1440 PASS. Vercel READY https://brief-rj3yhn2zq-richard-alabama-3123.vercel.app/, точный SHA, HTML/CSS/WASM/config HTTP 200, release 0.9.15, registrationEnabled=false, authEngine=disabled. Исходный CSS не изменен. Подключенный интерфейс технически принят в синтетическом контуре; публичный preview статический. Остаются визуальный осмотр и физические устройства, согласование самосогласования и инфраструктуры, уведомления и более широкие требования R04. Повтор создания гарантируется по тому же UUID открытой формы, не после потери UUID. Production и остальные этапы не менялись. Следующий шаг только RUST-03b по указанию пользователя.
+
+
 ## RUST-03b / кандидат 0.9.15
 
 Идемпотентность создания проектов и поручений по UUID формы, миграция 022, Rust API, явный конфликт 409, тесты конкурентного создания и повтора после принятия. В документах убран внутренний идентификатор Vercel, который отклонил release scanner. CI обязателен. Другие этапы не менялись.
