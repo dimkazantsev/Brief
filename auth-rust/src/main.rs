@@ -406,7 +406,7 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
         return error(429, "try_later");
     };
     // An 8000-character description can require 48000 bytes of escaped JSON.
-    let body_limit = if path == "/api/work/create-task" {
+    let body_limit = if matches!(path, "/api/work/create-task" | "/api/work/import-timetable") {
         64 * 1024
     } else if path == "/api/work/submit-result" {
         32 * 1024

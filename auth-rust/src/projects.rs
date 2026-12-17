@@ -6,6 +6,7 @@ use super::{
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
+mod timetable_parser;
 
 const PREFIX: &str = "/api/work/";
 const ROUTES: &[&str] = &[
@@ -232,7 +233,18 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
         "import-timetable" => {
             let group = field(body, "group").trim();
             let week = field(body, "week");
-            let entries = body.get("entries")?.as_array()?;
+            let parsed;
+            let entries = if let Some(raw) = body.get("table") {
+                if body.get("entries").is_some()
+                    || body.get("confirmed") != Some(&Value::Bool(true))
+                {
+                    return None;
+                }
+                parsed = timetable_parser::parse(raw.as_str()?)?;
+                &parsed
+            } else {
+                body.get("entries")?.as_array()?
+            };
             if !text(group, 1, 80)
                 || !utc_timestamp(&format!("{week}T00:00:00Z"))
                 || !(1..=40).contains(&entries.len())
@@ -688,6 +700,18 @@ mod tests {
         assert_eq!(data["task_id_filter"], B);
         let (_, data) = payload("/api/work/projects", &b).unwrap();
         assert_eq!(data["d"], B);
+    }
+    #[test]
+    fn extracted_timetable_requires_confirmation() {
+        let mut b = json!({"orgId":O,"group":"QA","week":"2026-12-14","table":"1\t09:00\t10:30\tQA lesson\tQA room","confirmed":true});
+        let (rpc, data) = payload("/api/work/import-timetable", &b).unwrap();
+        assert_eq!(rpc, "import_group_timetable");
+        assert_eq!(data["entries"][0]["day"], 1);
+        b["confirmed"] = json!(false);
+        assert!(payload("/api/work/import-timetable", &b).is_none());
+        b["confirmed"] = json!(true);
+        b["entries"] = json!([]);
+        assert!(payload("/api/work/import-timetable", &b).is_none());
     }
     #[test]
     fn timetable_import_is_bounded() {

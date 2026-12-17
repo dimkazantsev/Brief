@@ -660,6 +660,17 @@ async function exercise(origin, provider) {
     const replacement=(await owner('work/import-timetable',corrected)).result;
     check(replacement.activated===1&&replacement.retired===1,'Atomic weekly replacement');
     check((await student('work/timetable',trange)).result.length===1,'No duplicate after replacement');
+    const table='| День | Начало | Конец | Название | Аудитория |\n| --- | --- | --- | --- | --- |\n| Понедельник | 09:00 | 10:30 | QA lesson | QA updated room |';
+    const extracted={orgId,group:'QA group',week:'2026-12-14',table,confirmed:true};
+    await student('work/import-timetable',extracted,403);
+    check((await owner('work/import-timetable',extracted)).result.activated===0,'Parsed timetable replay');
+    for(const invalid of ['404 Not Found',table+'\nUnexpected partial content',table.replace('09:00','29:00')]){
+      await owner('work/import-timetable',{...extracted,table:invalid},400);
+    }
+    await owner('work/import-timetable',{...extracted,confirmed:false},400);
+    const preserved=(await student('work/timetable',trange)).result;
+    check(preserved.length===1&&preserved[0].location==='QA updated room','Failed extraction preserved last good week');
+    console.log('PASS Rust extracted table import, rejected error page and partial parse, retained last good snapshot');
     console.log('PASS timetable import, campus timezone, group isolation, replay and replacement');
     await student('access/appoint-leader',{orgId,userId:studentId,directionId},403);
     await student('access/appoint-moderator',{orgId,userId:studentId},403);
