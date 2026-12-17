@@ -1,5 +1,9 @@
 # 00. Фактическое состояние БРИФ
 
+## QA 0.9.9 / отзыв записи и участники
+
+SHA 91e01075a4a2d4087a877196e5c31e94a5162561, Rust 22/22, три CI success, withdrawal/roster PASS. Vercel READY https://brief-lwt6at3a2-richard-alabama-3123.vercel.app/, HTML/CSS/WASM/config HTTP 200, release 0.9.9, registrationEnabled=false. Кандидат 0.9.10: выбор адресатов, серверная фильтрация и отдельное ознакомление. CI обязателен.
+
 ## QA 0.9.8 / жизненный цикл событий
 
 SHA a4b080668194e35fce8a2062c854305037ff86ac, Rust 21/21, три CI success, серверные тесты изменения/отмены и консультаций прошли. Vercel READY https://brief-nttho0naz-richard-alabama-3123.vercel.app/, HTML/CSS/WASM/config 200, release 0.9.8, registrationEnabled=false. Кандидат 0.9.9 добавляет отзыв записи и реестр участников. CI обязателен.

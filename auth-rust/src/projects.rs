@@ -181,9 +181,22 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             if !text(description, 1, 2000) {
                 return None;
             }
+            let recipients = &body["recipients"];
+            if !recipients.is_null() {
+                let ids = recipients.as_array()?;
+                let mut seen = HashSet::with_capacity(ids.len());
+                if !(1..=30).contains(&ids.len())
+                    || !ids.iter().all(|v| {
+                        v.as_str()
+                            .is_some_and(|id| uuid(id) && seen.insert(id.to_ascii_lowercase()))
+                    })
+                {
+                    return None;
+                }
+            }
             (
-                "publish_announcement",
-                json!({"o":org,"a":field(body,"announcementId"),"n":title,"descr":description}),
+                "publish_announcement_v2",
+                json!({"o":org,"a":field(body,"announcementId"),"n":title,"descr":description,"recipients":recipients}),
             )
         }
         "acknowledge-announcement" if uuid(field(body, "announcementId")) => (
@@ -393,12 +406,21 @@ mod tests {
         let b =
             json!({"orgId":O,"announcementId":A,"title":"QA","description":"Notice","userId":B});
         let (rpc, data) = payload("/api/work/create-announcement", &b).unwrap();
-        assert_eq!(rpc, "publish_announcement");
+        assert_eq!(rpc, "publish_announcement_v2");
+        assert!(data["recipients"].is_null());
         assert_eq!(data["descr"], "Notice");
         let (rpc, data) = payload("/api/work/acknowledge-announcement", &b).unwrap();
         assert_eq!(rpc, "acknowledge_announcement");
         assert_eq!(data, json!({"o":O,"a":A}));
         assert!(payload("/api/work/announcements", &json!({"orgId":O,"pageSize":21})).is_none());
+        let mut selected = b.clone();
+        selected["recipients"] = json!([A, B]);
+        let (_, data) = payload("/api/work/create-announcement", &selected).unwrap();
+        assert_eq!(data["recipients"], json!([A, B]));
+        selected["recipients"] = json!([A, A]);
+        assert!(payload("/api/work/create-announcement", &selected).is_none());
+        selected["recipients"] = json!([]);
+        assert!(payload("/api/work/create-announcement", &selected).is_none());
         let mut invalid = b;
         invalid["description"] = json!("x".repeat(2001));
         assert!(payload("/api/work/create-announcement", &invalid).is_none());

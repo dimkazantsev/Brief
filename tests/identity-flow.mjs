@@ -433,6 +433,25 @@ async function exercise(origin, provider) {
     check((await owner('work/announcements',{orgId})).result.find(x=>x.id===consultationId).acknowledged_at===null,'Receipt must be personal');
     check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+consultationId+"' and action='announcement.acknowledge';",'ack audit')==='1','Duplicate acknowledgement audit');
     console.log('PASS published announcements, keyset, explicit personal receipt and concurrent replay');
+    const privateId=randomUUID(),studentNoticeId=randomUUID(),badNoticeId=randomUUID();
+    const privateNotice={...announcement,announcementId:privateId,title:'QA owner notice',recipients:[ownerId]};
+    await owner('work/create-announcement',{...privateNotice,announcementId:badNoticeId,recipients:[]},400);
+    await owner('work/create-announcement',{...privateNotice,announcementId:badNoticeId,recipients:[ownerId,ownerId]},400);
+    await owner('work/create-announcement',{...privateNotice,announcementId:badNoticeId,recipients:[randomUUID()]},400);
+    check(sql("select count(*) from brief.announcements where org_id='"+orgId+"' and id='"+badNoticeId+"';",'bad recipients rollback')==='0','Invalid recipient published');
+    await student('work/create-announcement',privateNotice,403);
+    await owner('work/create-announcement',privateNotice);
+    check(!(await student('work/announcements',{orgId})).result.some(x=>x.id===privateId),'Targeted announcement leak');
+    await student('work/announcements',{orgId,after:privateId},400);
+    await student('work/acknowledge-announcement',{orgId,announcementId:privateId},403);
+    await owner('work/acknowledge-announcement',{orgId,announcementId:privateId});
+    await owner('work/create-announcement',{...privateNotice,announcementId:studentNoticeId,title:'QA student notice',recipients:[studentId]});
+    const ownSent=(await owner('work/announcements',{orgId})).result.find(x=>x.id===studentNoticeId);
+    check(ownSent&&!ownSent.can_acknowledge&&!ownSent.acknowledged_at,'Sender not a recipient');
+    await owner('work/acknowledge-announcement',{orgId,announcementId:studentNoticeId},403);
+    check((await student('work/announcements',{orgId})).result.some(x=>x.id===studentNoticeId&&x.can_acknowledge),'Recipient feed');
+    await student('work/acknowledge-announcement',{orgId,announcementId:studentNoticeId});
+    console.log('PASS explicit announcement recipients, sender view, cursor isolation and receipt permissions');
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workCreateTask('QA UI Task',studentId);
@@ -595,7 +614,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

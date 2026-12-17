@@ -16,6 +16,7 @@ let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chose
 let taskFilter=null, mineOnly=false, taskView='list';
 let resultRows=[],resultTask=null;
 let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null,announcementRows=[];
+let recipientAfter=null,recipientChoices=new Map();
 const canPublishEvent=()=>['owner','moderator'].includes(context?.role);
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
@@ -30,7 +31,7 @@ const nameDir=id=>context.directions?.find(d=>d.id===id)?.name||'Направл�
 const niceDate=v=>v?new Date(v).toLocaleString('ru-RU'):'Без срока';
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];eventRows=[];eventCursor=null;announcementRows=[];projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];eventCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -113,7 +114,20 @@ function announcementDetail(r){
 }
 function createAnnouncement(){
  if(!canPublishEvent())return;
- showDialog('Новое объявление','<form class="form" id="create-announcement" data-id="'+crypto.randomUUID()+'"><p class="small">Для всех активных внутренних участников вуза.</p><label>Название<input class="input-full" name="title" required minlength="2" maxlength="180"></label><label>Текст<textarea name="description" required maxlength="2000"></textarea></label><button class="btn" type="submit">Опубликовать объявление</button></form>');
+ recipientAfter=null;recipientChoices.clear();
+ showDialog('Новое объявление','<form class="form" id="create-announcement" data-id="'+crypto.randomUUID()+'"><label>Адресаты<select class="field" name="audience"><option value="all">Все активные внутренние участники</option><option value="selected">Выбранные участники</option></select></label><div id="recipient-picker" hidden><p id="recipient-count" class="small" role="status">Выбрано 0 из 30</p><div id="recipient-list"></div><button type="button" class="ghost" data-action="first-recipients" hidden>Первая страница</button><button type="button" class="ghost" data-action="more-recipients">Загрузить участников</button></div><label>Название<input class="input-full" name="title" required minlength="2" maxlength="180"></label><label>Текст<textarea name="description" required maxlength="2000"></textarea></label><button class="btn" type="submit">Опубликовать объявление</button></form>');
+}
+async function loadRecipients(){
+ const form=$('#create-announcement');if(!form||form.elements.audience.value!=='selected')return;
+ const page=await call('access/members',{state:'active',after:recipientAfter,pageSize:40});
+ if(!Array.isArray(page))throw Error('Invalid recipient directory');
+ const list=$('#recipient-list');
+ const visible=page.filter(r=>r.role!=='external');
+ list.innerHTML=visible.map(r=>'<label><input type="checkbox" name="recipient" value="'+esc(r.user_id)+'" '+(recipientChoices.has(r.user_id)?'checked':'')+'>'+esc(r.display_name)+'</label>').join('')||'<p class="small muted">Нет внутренних участников на этой странице.</p>';
+ recipientAfter=page.length===40?page.at(-1).user_id:null;
+ const next=form.querySelector('[data-action="more-recipients"]');
+ next.hidden=!recipientAfter;next.textContent='Следующая страница';
+ form.querySelector('[data-action="first-recipients"]').hidden=false;
 }
 function eventDetail(r){
  showDialog(r.title,'<p class="eyebrow">'+(r.kind==='consultation'?'Консультация':'Мероприятие')+'</p><p>'+esc(niceDate(r.starts_at))+' — '+esc(niceDate(r.ends_at))+'</p><p style="overflow-wrap:anywhere">'+esc(r.location||'Место не указано')+'</p><p class="detail-text" style="overflow-wrap:anywhere">'+esc(r.description||'Описание не указано')+'</p>'+(r.has_announcement?'<p class="pill">Объявление создано</p>':'')+'<p class="muted">Записано '+esc(r.signup_count)+(r.capacity==null?' (без ограничения)':' из '+esc(r.capacity))+'</p>'+(r.cancelled_at?'<p class="pill">Событие отменено</p>':r.registered?'<p class="pill">Вы записаны</p>'+(r.can_signup?'<button class="ghost" data-action="confirm-withdraw-event" data-id="'+esc(r.id)+'">Отменить запись</button>':''):r.can_signup?(r.capacity!=null&&r.signup_count>=r.capacity?'<p class="muted">Свободных мест нет</p>':'<button class="btn" data-action="signup-event" data-id="'+esc(r.id)+'">Записаться</button>'):'')+(canPublishEvent()?'<div class="actions"><button class="ghost" data-action="event-participants" data-id="'+esc(r.id)+'">Участники</button></div>':'')+(canPublishEvent()&&!r.cancelled_at&&Date.parse(r.starts_at)>Date.now()?'<div class="actions"><button class="ghost" data-action="change-event" data-id="'+esc(r.id)+'">Изменить</button><button class="ghost" data-action="confirm-cancel-event" data-id="'+esc(r.id)+'">Отменить событие</button></div>':''));
@@ -219,6 +233,16 @@ async function history(row,append=false){
  showDialog(row.title,detailTabs(row,'history')+ (historyRows.length?historyRows.map(x=>'<div class="comment"><div><strong>'+esc(actions[x.action]||x.action)+'</strong><p>'+esc(x.actor_name)+'</p>'+(x.reason?'<p>'+esc(x.reason)+'</p>':'')+'<small>'+esc(niceDate(x.created_at))+'</small></div></div>').join(''):'<p class="empty">История пока пуста.</p>')+(page.length===20?'<button class="ghost" data-action="more-history">Еще события</button>':''));
 }
 document.addEventListener('change',e=>{
+ const noticeForm=e.target.closest('#create-announcement');
+ if(noticeForm){
+  if(e.target.name==='audience'){$('#recipient-picker').hidden=e.target.value!=='selected';return}
+  if(e.target.name==='recipient'){
+   if(e.target.checked&&recipientChoices.size>=30){e.target.checked=false;notice('Не более 30 адресатов');return}
+   if(e.target.checked)recipientChoices.set(e.target.value,true);else recipientChoices.delete(e.target.value);
+   $('#recipient-count').textContent='Выбрано '+recipientChoices.size+' из 30';
+  }
+  return;
+ }
  const f=e.target.closest('#create-task');if(!f)return;
  if(e.target.name==='project'){void exclusive(()=>candidateChoices(false));return}
  if(e.target.name==='assignees'){
@@ -255,6 +279,8 @@ document.addEventListener('click',e=>{
   if(route==='announcements'&&(a==='first'||a==='next')){cursor=a==='next'?announcementRows.at(-1)?.id:null;await load();return}
   if(route==='announcements'&&a==='announcement-detail'){const r=announcementRows.find(x=>x.id===b.dataset.id);if(r)announcementDetail(r);return}
   if(route==='announcements'&&a==='create-announcement'){createAnnouncement();return}
+  if(route==='announcements'&&a==='more-recipients'){await loadRecipients();return}
+  if(route==='announcements'&&a==='first-recipients'){recipientAfter=null;await loadRecipients();return}
   if(route==='announcements'&&a==='acknowledge-announcement'){const id=b.dataset.id;const result=await call('work/acknowledge-announcement',{announcementId:id});if(!result?.acknowledged_at)throw Error('Invalid receipt');const r=announcementRows.find(x=>x.id===id);if(r){r.acknowledged_at=result.acknowledged_at;render();announcementDetail(r)}return}
   if(route==='calendar'&&a==='week'){const shift=Number(b.dataset.offset);if(shift===1||shift===-1){weekOffset+=shift;cursor=null;eventCursor=null;await load()}return}
   if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=(new Date().getDay()+6)%7;cursor=null;eventCursor=null;await load();return}
@@ -295,7 +321,7 @@ document.addEventListener('submit',e=>{
  const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
  void exclusive(async()=>{
-  if(f.id==='create-announcement'){await call('work/create-announcement',{announcementId:f.dataset.id,title:get('title'),description:get('description')});cursor=null;modal.close();await load();notice('Объявление опубликовано');return}
+  if(f.id==='create-announcement'){const recipients=get('audience')==='selected'?[...recipientChoices.keys()]:null;if(recipients&&!recipients.length){notice('Выберите хотя бы одного адресата');return}await call('work/create-announcement',{announcementId:f.dataset.id,title:get('title'),description:get('description'),recipients});recipientChoices.clear();cursor=null;modal.close();await load();notice('Объявление опубликовано');return}
    if(f.id==='create-event'||f.id==='change-event'){
     const start=new Date(get('start')),end=new Date(get('end'));
     if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start||end-start>86400000){notice('Укажите корректное время события продолжительностью до 24 часов');return}
