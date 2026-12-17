@@ -17,10 +17,12 @@ const workPages = new Map([
   ['/workspace/bootstrap.mjs',['bootstrap.mjs','text/javascript']],
   ['/workspace/shell.mjs',['shell.mjs','text/javascript']],
   ['/workspace/work-live.mjs',['work-live.mjs','text/javascript']],
+  ['/workspace/calendar-zone.mjs',['calendar-zone.mjs','text/javascript']],
   ['/workspace/style.css',['style.css','text/css']],
   ['/bootstrap.mjs',['bootstrap.mjs','text/javascript']],
   ['/shell.mjs',['shell.mjs','text/javascript']],
   ['/work-live.mjs',['work-live.mjs','text/javascript']],
+  ['/calendar-zone.mjs',['calendar-zone.mjs','text/javascript']],
 ]);
 const headers = JSON.parse(readFileSync('public/vercel.json')).headers[0].headers;
 

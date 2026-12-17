@@ -20,6 +20,8 @@ const ROUTES: &[&str] = &[
     "submit-result",
     "results",
     "calendar",
+    "get-timezone",
+    "set-timezone",
     "events",
     "create-event",
     "event-templates",
@@ -153,6 +155,22 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             "project_summary_page",
             json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,40)?}),
         ),
+        "get-timezone" => ("get_user_timezone", json!({"o":org})),
+        "set-timezone" => {
+            let zone = body.get("zone")?;
+            if !zone.is_null() {
+                let s = zone.as_str()?;
+                if s.is_empty()
+                    || s.len() > 100
+                    || !s.bytes().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, b'/' | b'_' | b'+' | b'-')
+                    })
+                {
+                    return None;
+                }
+            }
+            ("set_user_timezone", json!({"o":org,"z":zone}))
+        }
         "calendar" if cursor(body) => {
             let start = field(body, "start");
             let end = field(body, "end");
@@ -456,6 +474,16 @@ mod tests {
         let mut invalid = b;
         invalid["description"] = json!("x".repeat(2001));
         assert!(payload("/api/work/create-announcement", &invalid).is_none());
+    }
+    #[test]
+    fn timezone_preference_uses_session_identity() {
+        let b = json!({"orgId":O,"zone":"Asia/Barnaul","userId":B});
+        let (rpc, data) = payload("/api/work/set-timezone", &b).unwrap();
+        assert_eq!(rpc, "set_user_timezone");
+        assert_eq!(data, json!({"o":O,"z":"Asia/Barnaul"}));
+        let b = json!({"orgId":O,"zone":null});
+        assert!(payload("/api/work/set-timezone", &b).is_some());
+        assert!(payload("/api/work/set-timezone", &json!({"orgId":O})).is_none());
     }
     #[test]
     fn event_templates_validate_duration_and_identity() {

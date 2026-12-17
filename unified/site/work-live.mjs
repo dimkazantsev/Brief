@@ -1,6 +1,7 @@
 // A dedicated synthetic-only connected view. No demo records or localStorage.
 // Uses the approved Atlas UI components; actual roles and transitions are server-owned.
 import { I, navs, brand, navigationButton } from './shell.mjs';
+import {calendarWeek,civilDate,wallDate,localValue,validZone} from './calendar-zone.mjs';
 const $=s=>document.querySelector(s);
 const workspace=$('#root');
 const available=new Set(['home','projects','tasks','calendar','announcements']);
@@ -29,10 +30,16 @@ const call=async(path,body={})=>(await request(path,{...body,orgId})).result;
 const active=()=>context?.state==='active'&&context.role!=='external';
 const manager=()=>['owner','moderator','leader'].includes(context?.role);
 const nameDir=id=>context.directions?.find(d=>d.id===id)?.name||'Направление';
-const niceDate=v=>v?new Date(v).toLocaleString('ru-RU'):'Без срока';
+const deviceZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+let preferredZone=null;
+const selectedZone=()=>preferredZone&&validZone(preferredZone)?preferredZone:deviceZone;
+const niceDate=v=>v?new Date(v).toLocaleString('ru-RU',{timeZone:selectedZone()}):'Без срока';
+const todayIndex=()=> (civilDate(new Date(),selectedZone()).getUTCDay()+6)%7;
+const inputDate=v=>wallDate(v,selectedZone());
+
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];eventRows=[];eventCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];eventCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -53,31 +60,30 @@ function board(){
  const rest=keys.filter(s=>['declined','cancelled'].includes(s)&&(taskFilter||rows.some(r=>r.state===s)));
  return '<p class="small muted">Доска текущей страницы. Числа показывают только загруженные поручения.</p>'+(main.length?'<div class="kanban">'+main.map(column).join('')+'</div>':'')+(rest.length?'<div class="kanban">'+rest.map(column).join('')+'</div>':'');
 }
-function weekBounds(){
- const start=new Date();start.setHours(0,0,0,0);start.setDate(start.getDate()-(start.getDay()+6)%7+weekOffset*7);
- const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(d.getDate()+i);return d});
- const end=new Date(start);end.setDate(end.getDate()+7);
- return {days,start,end};
-}
+function weekBounds(){return calendarWeek(new Date(),selectedZone(),weekOffset)}
 const utc=d=>d.toISOString().replace('.000Z','Z');
-const dayKey=d=>[d.getFullYear(),d.getMonth(),d.getDate()].join('/');
-const timeOf=v=>new Date(v).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+const dayKey=d=>d.toISOString().slice(0,10);
+const timeOf=v=>new Date(v).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:selectedZone()});
+function timezoneDialog(){
+ const zones=[...new Set(['UTC',deviceZone,'Asia/Barnaul',...(Intl.supportedValuesOf?.('timeZone')||[])])];
+ showDialog('Часовой пояс','<form class="form" id="set-timezone"><p class="small">Пустое поле означает автоматический пояс устройства. Время событий хранится без изменений.</p><label>Часовой пояс<input class="input-full" name="zone" list="timezone-options" maxlength="100" value="'+esc(preferredZone||'')+'" placeholder="'+esc(deviceZone)+'"></label><datalist id="timezone-options">'+zones.map(z=>'<option value="'+esc(z)+'"></option>').join('')+'</datalist><button class="btn" type="submit">Сохранить</button></form>');
+}
 function renderCalendar(){
  const {days}=weekBounds();
  const items=[...rows.map(r=>({...r,at:r.due_at,itemType:'task'})),...eventRows.map(r=>({...r,at:r.starts_at,itemType:'event'}))];
- const grouped=days.map(d=>items.filter(r=>dayKey(new Date(r.at))===dayKey(d)).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)));
+ const grouped=days.map(d=>items.filter(r=>dayKey(civilDate(r.at,selectedZone()))===dayKey(d)).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)));
  const kindText=r=>r.itemType==='task'?label(r.state):r.cancelled_at?'Отменено':r.kind==='consultation'?'Консультация':'Мероприятие';
  const itemAction=r=>r.itemType==='task'?'detail':'event-detail';
  const names=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
  const card=r=>'<button class="cal-card '+(r.itemType==='task'?'deadline':'')+'" data-action="'+itemAction(r)+'" data-id="'+esc(r.id)+'"><small>'+esc(timeOf(r.at))+'</small><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(kindText(r))+'</small></button>';
  const agenda=i=>'<div class="timeline">'+(grouped[i].map(r=>'<button class="event" data-action="'+itemAction(r)+'" data-id="'+esc(r.id)+'"><time>'+esc(timeOf(r.at))+'</time><span class="pin"></span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(r.itemType==='task'?'Срок поручения':kindText(r))+'</small></span></button>').join('')||'<p class="empty">Нет дел на этой странице.</p>')+'</div>';
- const range=days[0].toLocaleDateString('ru-RU',{day:'numeric',month:'short'})+' — '+days[6].toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'});
- const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
- root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="ghost" data-action="event-templates">Шаблоны</button><button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
+ const range=days[0].toLocaleDateString('ru-RU',{day:'numeric',month:'short',timeZone:'UTC'})+' — '+days[6].toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+ const zone=selectedZone();
+ root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="timezone">Часовой пояс</button><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="ghost" data-action="event-templates">Шаблоны</button><button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
  <div class="calendar-layout"><section class="panel"><div class="week-toolbar"><h2>${esc(range)}</h2><div class="controls"><button class="square" data-action="week" data-offset="-1" aria-label="Предыдущая неделя">${I('left')}</button><button class="ghost" data-action="today">Сегодня</button><button class="square" data-action="week" data-offset="1" aria-label="Следующая неделя">${I('chev')}</button></div></div>
- <div class="week-grid">${days.map((d,i)=>'<div class="day-col '+(dayIndex===i?'active':'')+'"><button class="day-select" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong></button>'+ (grouped[i].map(card).join('')||'<div class="day-empty">Нет дел</div>')+'</div>').join('')}</div>
- <div class="week-mobile"><div class="mobile-days">${days.map((d,i)=>'<button class="'+(dayIndex===i?'active':'')+'" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong><span>'+grouped[i].length+'</span></button>').join('')}</div>${agenda(dayIndex)}</div>
- <div class="week-legend"><span><i class="dot"></i> События</span><span><i class="dot" style="background:#6754cc"></i> Сроки поручений</span></div></section><aside class="calendar-aside vstack"><div class="panel day-card"><div class="eyebrow">ВЫБРАННЫЙ ДЕНЬ</div><strong class="num">${days[dayIndex].getDate()}</strong><h2>${esc(days[dayIndex].toLocaleDateString('ru-RU',{weekday:'long',month:'long'}))}</h2><p class="muted">${grouped[dayIndex].length} дел на странице</p></div><section class="panel panel-pad"><h2>Повестка дня</h2>${agenda(dayIndex)}</section></aside></div>
+ <div class="week-grid">${days.map((d,i)=>'<div class="day-col '+(dayIndex===i?'active':'')+'"><button class="day-select" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getUTCDate()+'</strong></button>'+ (grouped[i].map(card).join('')||'<div class="day-empty">Нет дел</div>')+'</div>').join('')}</div>
+ <div class="week-mobile"><div class="mobile-days">${days.map((d,i)=>'<button class="'+(dayIndex===i?'active':'')+'" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getUTCDate()+'</strong><span>'+grouped[i].length+'</span></button>').join('')}</div>${agenda(dayIndex)}</div>
+ <div class="week-legend"><span><i class="dot"></i> События</span><span><i class="dot" style="background:#6754cc"></i> Сроки поручений</span></div></section><aside class="calendar-aside vstack"><div class="panel day-card"><div class="eyebrow">ВЫБРАННЫЙ ДЕНЬ</div><strong class="num">${days[dayIndex].getUTCDate()}</strong><h2>${esc(days[dayIndex].toLocaleDateString('ru-RU',{weekday:'long',month:'long',timeZone:'UTC'}))}</h2><p class="muted">${grouped[dayIndex].length} дел на странице</p></div><section class="panel panel-pad"><h2>Повестка дня</h2>${agenda(dayIndex)}</section></aside></div>
  <p class="small muted">Сроки и события загружаются отдельными страницами. События доступны всем активным внутренним участникам вуза.</p><div class="actions">${cursor?'<button class="ghost" data-action="first">Первые сроки</button>':''}${rows.length===10?'<button class="ghost" data-action="next">Еще сроки</button>':''}${eventCursor?'<button class="ghost" data-action="event-first">Первые события</button>':''}${eventRows.length===20?'<button class="ghost" data-action="event-next">Еще события</button>':''}</div>`;
 }
 function render(){
@@ -141,7 +147,7 @@ async function eventParticipants(id,after=null){
  showDialog('Участники', '<p style="overflow-wrap:anywhere">'+esc(r.title)+'</p>'+(list||'<p class="empty">Нет записей на этой странице.</p>')+'<div class="actions"><button class="ghost" data-action="event-detail" data-id="'+esc(id)+'">К событию</button>'+(after?'<button class="ghost" data-action="event-participants" data-id="'+esc(id)+'">Первая страница</button>':'')+(page.length===20?'<button class="ghost" data-action="event-participants" data-id="'+esc(id)+'" data-after="'+esc(page.at(-1).user_id)+'">Еще участники</button>':'')+'</div>');
 }
 function editEvent(r){
- const local=v=>{const d=new Date(v);return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};
+ const local=v=>localValue(v,selectedZone());
  showDialog('Изменить событие','<form class="form" id="change-event" data-id="'+esc(r.id)+'" data-version="'+esc(r.version)+'" data-kind="'+esc(r.kind)+'"><p class="small">Записи участников сохраняются. Для консультации появится новое объявление.</p><label>Название<input class="input-full" name="title" required minlength="2" maxlength="150" value="'+esc(r.title)+'"></label><label>Начало<input class="input-full" name="start" type="datetime-local" required value="'+esc(local(r.starts_at))+'"></label><label>Окончание<input class="input-full" name="end" type="datetime-local" required value="'+esc(local(r.ends_at))+'"></label><label>Место<input class="input-full" name="location" maxlength="150" value="'+esc(r.location)+'"></label><label>Количество мест<input class="input-full" name="capacity" type="number" min="1" max="2147483647" step="1" value="'+esc(r.capacity??'')+'"></label><label>Описание<textarea name="description" maxlength="1000">'+esc(r.description)+'</textarea></label><button class="btn" type="submit">Сохранить изменения</button></form>');
 }
 async function eventTemplates(after=null){
@@ -250,8 +256,8 @@ async function history(row,append=false){
 document.addEventListener('change',e=>{
  const eventForm=e.target.closest('#create-event');
  if(eventForm&&e.target.name==='start'&&eventForm.dataset.duration){
-  const start=new Date(e.target.value),end=new Date(+start+Number(eventForm.dataset.duration)*60000);
-  if(Number.isFinite(+end))eventForm.elements.end.value=new Date(+end-end.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  const start=inputDate(e.target.value),end=new Date(+start+Number(eventForm.dataset.duration)*60000);
+  if(Number.isFinite(+end))eventForm.elements.end.value=localValue(end,selectedZone());
  }
  const noticeForm=e.target.closest('#create-announcement');
  if(noticeForm){
@@ -294,7 +300,7 @@ document.addEventListener('click',e=>{
  if(a==='close'){if(!busy){modal.close();modal.replaceChildren()}return}
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;eventCursor=null;dayIndex=(new Date().getDay()+6)%7}modal.close();await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;eventCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
   if(a==='reload'){await load();return}
   if(route==='announcements'&&(a==='first'||a==='next')){cursor=a==='next'?announcementRows.at(-1)?.id:null;await load();return}
   if(route==='announcements'&&a==='announcement-detail'){const r=announcementRows.find(x=>x.id===b.dataset.id);if(r)announcementDetail(r);return}
@@ -303,10 +309,11 @@ document.addEventListener('click',e=>{
   if(route==='announcements'&&a==='first-recipients'){recipientAfter=null;await loadRecipients();return}
   if(route==='announcements'&&a==='acknowledge-announcement'){const id=b.dataset.id;const result=await call('work/acknowledge-announcement',{announcementId:id});if(!result?.acknowledged_at)throw Error('Invalid receipt');const r=announcementRows.find(x=>x.id===id);if(r){r.acknowledged_at=result.acknowledged_at;render();announcementDetail(r)}return}
   if(route==='calendar'&&a==='week'){const shift=Number(b.dataset.offset);if(shift===1||shift===-1){weekOffset+=shift;cursor=null;eventCursor=null;await load()}return}
-  if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=(new Date().getDay()+6)%7;cursor=null;eventCursor=null;await load();return}
+  if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=todayIndex();cursor=null;eventCursor=null;await load();return}
   if(route==='calendar'&&a==='day'){const i=Number(b.dataset.day);if(Number.isInteger(i)&&i>=0&&i<7){dayIndex=i;render()}return}
   if(route==='calendar'&&(a==='event-first'||a==='event-next')){eventCursor=a==='event-next'?eventRows.at(-1)?.id:null;await load();return}
   if(route==='calendar'&&a==='event-detail'){const r=eventRows.find(r=>r.id===b.dataset.id);if(r)eventDetail(r);return}
+  if(route==='calendar'&&a==='timezone'){timezoneDialog();return}
   if(route==='calendar'&&a==='create-event'){createEvent();return}
   if(route==='calendar'&&a==='event-templates'){await eventTemplates();return}
   if(route==='calendar'&&a==='next-templates'){await eventTemplates(templateRows.at(-1)?.id);return}
@@ -344,29 +351,31 @@ document.addEventListener('click',e=>{
 });
 modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 document.addEventListener('submit',e=>{
- const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event','save-event-template'].includes(f.id))return;e.preventDefault();
+ const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event','save-event-template','set-timezone'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
  void exclusive(async()=>{
+  if(f.id==='set-timezone'){const zone=get('zone')||null;if(zone&&!validZone(zone)){notice('Укажите допустимый часовой пояс');return}const result=await call('work/set-timezone',{zone});preferredZone=result.zone;weekOffset=0;dayIndex=todayIndex();cursor=null;eventCursor=null;modal.close();await load();notice('Часовой пояс сохранен');return}
   if(f.id==='save-event-template'){await call('work/save-event-template',{templateId:f.dataset.id,kind:get('kind'),title:get('title'),description:get('description'),location:get('location'),capacity:get('capacity')?Number(get('capacity')):null,durationMinutes:Number(get('durationMinutes'))});await eventTemplates();notice('Шаблон сохранен');return}
   if(f.id==='create-announcement'){const recipients=get('audience')==='selected'?[...recipientChoices.keys()]:null;if(recipients&&!recipients.length){notice('Выберите хотя бы одного адресата');return}await call('work/create-announcement',{announcementId:f.dataset.id,title:get('title'),description:get('description'),recipients});recipientChoices.clear();cursor=null;modal.close();await load();notice('Объявление опубликовано');return}
    if(f.id==='create-event'||f.id==='change-event'){
-    const start=new Date(get('start')),end=new Date(get('end'));
-    if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start||end-start>86400000){notice('Укажите корректное время события продолжительностью до 24 часов');return}
+    const start=inputDate(get('start')),end=inputDate(get('end'));
+    if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start||end-start>86400000){notice('Укажите однозначное время события в выбранном поясе, продолжительность до 24 часов');return}
     await call('work/'+f.id,{eventId:f.dataset.id,kind:f.dataset.kind||get('kind'),version:f.id==='change-event'?Number(f.dataset.version):undefined,title:get('title'),start:utc(start),end:utc(end),description:get('description'),location:get('location'),capacity:get('capacity')?Number(get('capacity')):null});
     // Select the week containing the new event, not an unrelated current week.
-    weekOffset=0;const base=weekBounds().start;
-    const civil=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());
-    weekOffset=Math.floor((civil(start)-civil(base))/604800000);
-    dayIndex=(start.getDay()+6)%7;cursor=null;eventCursor=null;
+    weekOffset=0;const base=weekBounds().days[0];
+    const civil=d=>+civilDate(d,selectedZone()).setUTCHours(0,0,0,0);
+    weekOffset=Math.floor((civil(start)-+base)/604800000);
+    dayIndex=(civilDate(start,selectedZone()).getUTCDay()+6)%7;cursor=null;eventCursor=null;
     modal.close();await load();notice(f.id==='change-event'?'Изменения сохранены':'Событие опубликовано');return;
   }
   if(f.id==='submit-result'){const links=data.getAll('links').map(v=>String(v).trim()).filter(Boolean);await mutate(f.dataset.id,'submit',null,{result:get('result'),links});return}
   if(f.id==='reason'){await mutate(f.dataset.id,f.dataset.transition,get('reason'));return}
+  if(get('due')&&!Number.isFinite(+inputDate(get('due')))){notice('Укажите однозначный срок в выбранном поясе');return}
   if(f.id==='create-project'){
-    await call('work/create-project',{projectId:crypto.randomUUID(),directionId:get('direction'),title:get('title'),description:get('description'),due:get('due')?new Date(get('due')).toISOString().replace('.000Z','Z'):null});route='projects';
+    await call('work/create-project',{projectId:crypto.randomUUID(),directionId:get('direction'),title:get('title'),description:get('description'),due:get('due')?utc(inputDate(get('due'))):null});route='projects';
   }else{
     const assignees=data.getAll('assignees');if(assignees.length>30){notice('Не более 30 исполнителей');return}if(!assignees.length){notice('Выберите исполнителей');return}
-    const due=get('due')?new Date(get('due')).toISOString().replace('.000Z','Z'):null;
+    const due=get('due')?utc(inputDate(get('due'))):null;
     await call('work/create-task',{taskId:crypto.randomUUID(),projectId:get('project'),title:get('title'),description:get('description'),assignees,due});route='tasks';selected=get('project');taskFilter=null;mineOnly=false;
   }
   modal.close();cursor=null;await load();notice('Создание подтверждено сервером');
@@ -380,5 +389,6 @@ try {
  const session=await request('auth/session');
  context=await call('access/context');
  if(session.id!==context.userId||!active())throw Object.assign(Error('Access denied'),{status:403});
+ preferredZone=(await call('work/get-timezone')).zone;
  await load();$('#connection').textContent='Сервер подключен';
 } catch(e){root.setAttribute('aria-busy','false');root.innerHTML='<p class="empty">Подключение недоступно. <a href="/registration.html">Войти</a></p>';$('#connection').textContent='Сервер недоступен';}
