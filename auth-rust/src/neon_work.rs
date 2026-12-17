@@ -359,14 +359,21 @@ mod tests {
         let o = Uuid::from_u128(3);
         let client = WorkClient::new(&dsn, &auth, &o.to_string()).expect("invalid QA runtime");
         let identity = json!({"query":"select to_jsonb(current_user::text)::text","params":[]});
-        let database = json!({"query":"select to_jsonb(current_database()::text)::text","params":[]});
+        let database =
+            json!({"query":"select to_jsonb(current_database()::text)::text","params":[]});
         assert_eq!(
-            client.execute("/api/work/announcements", &identity).await.ok(),
+            client
+                .execute("/api/work/announcements", &identity)
+                .await
+                .ok(),
             Some(json!(ROLE)),
             "live SQL role mismatch"
         );
         assert_eq!(
-            client.execute("/api/work/announcements", &database).await.ok(),
+            client
+                .execute("/api/work/announcements", &database)
+                .await
+                .ok(),
             Some(json!("brief_rust04a_qa")),
             "live SQL database mismatch"
         );
