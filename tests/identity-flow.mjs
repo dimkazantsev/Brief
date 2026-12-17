@@ -461,19 +461,25 @@ async function exercise(origin, provider) {
     console.log('PASS work context point reads, direction filter and scoped review queue');
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
+    await ui.owner.workProjectContext('QA UI Project');
+    await ui.owner.workGeometry();
     await ui.owner.workCreateTask('QA UI Task',studentId);
     await ui.student.openWork('Поручения');
     await ui.student.workCalendar('QA calendar deadline');
     await ui.student.workEvent('QA consultation');
     await ui.student.workAnnouncement('QA separate announcement');
     check((await student('work/announcements',{orgId})).result.find(x=>x.id===announcementId).acknowledged_at,'UI acknowledgement persisted');
+    await ui.student.workMyTasks();
     await ui.student.workFilterBoard('QA UI Task');
     await ui.student.workAction('QA UI Task','Принять','В работе');
     await ui.student.workAction('QA UI Task','На проверку','На проверке');
     await ui.owner.openWork('Поручения');
     await ui.owner.workReviewQueue('QA UI Task');
     await ui.owner.workAction('QA UI Task','Вернуть','В работе');
+    check(sql("select count(*) from brief.tasks where org_id='"+orgId+"' and title='QA UI Task' and state='in_progress';",'returned task')==='1','Returned task persisted');
+    // Deliberately leave the student's old list open. The task dialog must fetch the new version.
     await ui.student.workAction('QA UI Task','На проверку','На проверке');
+    console.log('PASS cross-session fresh task detail after return without list reload');
     await ui.owner.workReviewQueue('QA UI Task');
     await ui.owner.workAction('QA UI Task','Одобрить','Выполнена');
     check(sql("select count(*) from brief.tasks where org_id='"+orgId+"' and title='QA UI Task' and state='done';",'UI persisted task')==='1','UI task not persisted');

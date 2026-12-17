@@ -236,6 +236,39 @@ export async function browsers({dir, origin, port, running, check}) {
         await element("//*[@id='work']//button[@data-action='filter' and @data-filter='' and @aria-pressed='true' and not(@disabled)]",'all selected');
         await see(title);
       },
+      async workProjectContext(title) {
+        await workNav('projects');
+        const direction=await run('/execute/sync',{script:"return [...document.querySelectorAll('#work .project-card')].find(b=>b.querySelector('h3').textContent===arguments[0])?.querySelector('.project-head small').textContent",args:[title]},'project direction');
+        check(typeof direction==='string'&&direction.length>0,'Project direction missing');
+        await run(await element("//button[@data-action='direction-filter' and normalize-space(.)='"+direction+"']",'project direction filter')+'/click',{},'direction filter');
+        await workReady();
+        check(await run('/execute/sync',{script:"return [...document.querySelectorAll('#work .project-card .project-head small')].every(x=>x.textContent===arguments[0]);",args:[direction]},'scoped project cards'),'Wrong direction');
+        await run(await element("//button[contains(@class,'project-card')][.//h3[.='"+title+"']]",'filtered project')+'/click',{},'open project context');
+        await workReady();
+        await element("//*[@id='work']//div[contains(@class,'page-head')]//p[.='"+title+"']",'project context title');
+        await button('Все проекты');
+        await workReady();
+      },
+      async workMyTasks() {
+        await workNav('home');
+        const entry=await element("//*[@id='work']//button[@data-mine='true' and normalize-space(.)='Мои задачи']",'personal tasks');
+        await run('/execute/sync',{script:"document.querySelector('#work button[data-mine=true]').scrollIntoView({block:'center'});",args:[]},'center personal tasks');
+        await run(entry+'/click',{},'personal tasks');
+        await workReady();
+        await element("//button[@data-action='mine' and @aria-pressed='true']",'personal filter active');
+      },
+      async workGeometry() {
+        for(const route of ['projects','tasks']){
+          await workNav(route);
+          for(const w of [320,393,768,1024,1440]){
+            await run('/goog/cdp/execute',{cmd:'Emulation.setDeviceMetricsOverride',params:{width:w,height:900,deviceScaleFactor:1,mobile:false}},'viewport '+w);
+            const dimensions=await run('/execute/sync',{script:"return {width:innerWidth,scroll:document.documentElement.scrollWidth,root:document.querySelector('#work').scrollWidth,client:document.querySelector('#work').clientWidth}",args:[]},'work geometry '+route+' '+w);
+            check(dimensions.width===w&&dimensions.scroll<=w+1&&dimensions.root<=dimensions.client+1,'Work geometry '+route+' '+w+' '+JSON.stringify(dimensions));
+          }
+          await run('/goog/cdp/execute',{cmd:'Emulation.clearDeviceMetricsOverride',params:{}},'restore viewport');
+        }
+        console.log('PASS connected project/task geometry at 320, 393, 768, 1024, 1440');
+      },
       async workReviewQueue(title) {
         await workNav('tasks');
         await button('На согласование');
@@ -277,6 +310,7 @@ export async function browsers({dir, origin, port, running, check}) {
           await see('Поручение создано');
         }
         await button('Закрыть');
+        await workReady();
       },
       async returnRegistration() {
         await run('/url',{url:origin+'/registration.html'},'restore registration');

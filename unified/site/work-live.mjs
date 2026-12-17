@@ -46,7 +46,7 @@ function fail(e){
  }else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
 }
 function showDialog(title,body){
- modal.innerHTML='<div class="modal-head"><h2 id="modal-title">'+esc(title)+'</h2><button class="ghost" type="button" data-action="close">Закрыть</button></div><div class="modal-body">'+body+'</div>';
+ modal.innerHTML='<div class="modal-head"><h2 id="modal-title" style="min-width:0;overflow-wrap:anywhere">'+esc(title)+'</h2><button class="ghost" type="button" data-action="close">Закрыть</button></div><div class="modal-body">'+body+'</div>';
  if(!modal.open)modal.showModal();
 }
 function projectCard(row){
@@ -215,7 +215,7 @@ function detail(row){
  if(open&&own?.state==='in_progress')actions.push(['submit','На проверку']);
  if(open&&['assigned','in_progress'].includes(own?.state))actions.push(['decline','Отказаться']);
  if(row.can_review&&row.state==='review')actions.push(['approve','Одобрить'],['return','Вернуть']);
- showDialog(row.title,detailTabs(row,'detail')+badge(row.state)+'<p class="detail-text">'+esc(row.description)+'</p><p class="small">'+esc(niceDate(row.due_at))+'</p><h3>Исполнители</h3>'+row.performers.map(p=>'<div class="performer-row"><strong>'+esc(p.name)+'</strong>'+badge(p.state)+(p.reason?'<small>'+esc(p.reason)+'</small>':'')+'</div>').join('')+'<div class="actions">'+actions.map(([a,t])=>'<button class="btn" data-action="transition" data-id="'+esc(row.id)+'" data-transition="'+a+'">'+t+'</button>').join('')+'</div>');
+ showDialog(row.title,detailTabs(row,'detail')+badge(row.state)+'<p class="detail-text" style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(row.description)+'</p><p class="small">'+esc(niceDate(row.due_at))+'</p><h3>Исполнители</h3>'+row.performers.map(p=>'<div class="performer-row" style="flex-wrap:wrap"><strong style="min-width:0;overflow-wrap:anywhere">'+esc(p.name)+'</strong>'+badge(p.state)+(p.reason?'<small style="flex-basis:100%;overflow-wrap:anywhere">'+esc(p.reason)+'</small>':'')+'</div>').join('')+'<div class="actions">'+actions.map(([a,t])=>'<button class="btn" data-action="transition" data-id="'+esc(row.id)+'" data-transition="'+a+'">'+t+'</button>').join('')+'</div>');
 }
 async function create(){
  if(!manager())return;
@@ -233,7 +233,7 @@ async function create(){
 async function projectChoices(append){
  const page=await call('work/managed-projects',{after:append?projectAfter:null,pageSize:40});
  if(!Array.isArray(page))throw Error('Invalid project page');
- projects=append?[...projects,...page]:page;
+ projects=append?[...projects,...page.filter(p=>!projects.some(q=>q.id===p.id))]:page;
  projectAfter=page.length===40?page.at(-1).id:null;
  const f=$('#create-task');
  if(f){
@@ -289,7 +289,7 @@ document.addEventListener('change',e=>{
 async function mutate(taskId,action,reason,result=null){
  const row=findTask(taskId);if(!row)return;
  try{if(result){await call('work/submit-result',{taskId,version:row.version,...result})}else{await call('work/task-action',{taskId,action,version:row.version,reason})}}
- catch(e){if(e.status===409){modal.close();await load();notice('Поручение изменено другим участником. Данные обновлены. Повторите действие вручную.');return}throw e}
+ catch(e){if(e.status===409){dialogTask=null;modal.close();await load();notice('Поручение изменено другим участником. Данные обновлены. Повторите действие вручную.');return}throw e}
  await load();const updated=rows.find(r=>r.id===taskId)||(await call('work/task-detail',{taskId}))[0];if(updated)detail(updated);else{dialogTask=null;modal.close()};
  notice('Изменение подтверждено сервером');
 }
@@ -347,7 +347,15 @@ document.addEventListener('click',e=>{
   if(a==='view'){if(['list','board'].includes(b.dataset.view)){taskView=b.dataset.view;render()}return}
   if(a==='first'||a==='all'||a==='next'){if(a==='all'){selected=null;selectedProject=null;}cursor=a==='next'?rows.at(-1)?.id:null;await load();return}
   if(a==='project'){selectedProject=rows.find(r=>r.id===b.dataset.id)||null;if(!selectedProject)return;route='tasks';selected=b.dataset.id;cursor=null;taskFilter=null;mineOnly=false;reviewOnly=false;await load();return}
-  if(a==='detail'){const row=rows.find(r=>r.id===b.dataset.id);if(row)detail(row);return}
+  if(a==='detail'){
+    const taskId=b.dataset.id;
+    // A different session may have returned or approved this task since the list loaded.
+    // Read exactly one authorized record on open; do not poll or trust the cached version.
+    const page=await call('work/task-detail',{taskId});
+    if(!Array.isArray(page))throw Error('Invalid task detail');
+    if(!page.length){dialogTask=null;modal.close();await load();notice('Поручение больше недоступно');return}
+    detail(page[0]);return;
+  }
   if(a==='create'){await create();return}
   if(a==='more-projects'&&projectAfter){await projectChoices(true);return}
   if(a==='more-candidates'&&memberAfter){await candidateChoices(true);return}
