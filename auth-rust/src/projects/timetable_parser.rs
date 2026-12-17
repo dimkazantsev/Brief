@@ -118,9 +118,7 @@ fn ordinal(s: &str) -> Option<u32> {
     if !(2000..=2100).contains(&y) || !(1..=12).contains(&m) {
         return None;
     }
-    let leap = |year: u32| {
-        year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-    };
+    let leap = |year: u32| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let months = [
         31,
         28 + u32::from(leap(y)),
