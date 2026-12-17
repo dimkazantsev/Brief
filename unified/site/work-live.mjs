@@ -15,7 +15,8 @@ let orgId,context,route='home',rows=[],cursor=null,busy=false,selected=null,proj
 let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
 let taskFilter=null, mineOnly=false, taskView='list';
 let resultRows=[],resultTask=null;
-let weekOffset=0,dayIndex=0;
+let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null;
+const canPublishEvent=()=>['owner','moderator'].includes(context?.role);
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:body===undefined?{}:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
@@ -29,7 +30,7 @@ const nameDir=id=>context.directions?.find(d=>d.id===id)?.name||'Направл�
 const niceDate=v=>v?new Date(v).toLocaleString('ru-RU'):'Без срока';
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];eventCursor=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?'Поручение изменено другим участником. Обновите данные перед новым действием.':'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -61,18 +62,21 @@ const dayKey=d=>[d.getFullYear(),d.getMonth(),d.getDate()].join('/');
 const timeOf=v=>new Date(v).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
 function renderCalendar(){
  const {days}=weekBounds();
- const grouped=days.map(d=>rows.filter(r=>dayKey(new Date(r.due_at))===dayKey(d)).sort((a,b)=>Date.parse(a.due_at)-Date.parse(b.due_at)));
+ const items=[...rows.map(r=>({...r,at:r.due_at,itemType:'task'})),...eventRows.map(r=>({...r,at:r.starts_at,itemType:'event'}))];
+ const grouped=days.map(d=>items.filter(r=>dayKey(new Date(r.at))===dayKey(d)).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)));
+ const kindText=r=>r.itemType==='task'?label(r.state):r.kind==='consultation'?'Консультация':'Мероприятие';
+ const itemAction=r=>r.itemType==='task'?'detail':'event-detail';
  const names=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
- const card=r=>'<button class="cal-card deadline" data-action="detail" data-id="'+esc(r.id)+'"><small>'+esc(timeOf(r.due_at))+'</small><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(label(r.state))+'</small></button>';
- const agenda=i=>'<div class="timeline">'+(grouped[i].map(r=>'<button class="event" data-action="detail" data-id="'+esc(r.id)+'"><time>'+esc(timeOf(r.due_at))+'</time><span class="pin"></span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>Срок поручения</small></span></button>').join('')||'<p class="empty">Нет сроков на этой странице.</p>')+'</div>';
+ const card=r=>'<button class="cal-card '+(r.itemType==='task'?'deadline':'')+'" data-action="'+itemAction(r)+'" data-id="'+esc(r.id)+'"><small>'+esc(timeOf(r.at))+'</small><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(kindText(r))+'</small></button>';
+ const agenda=i=>'<div class="timeline">'+(grouped[i].map(r=>'<button class="event" data-action="'+itemAction(r)+'" data-id="'+esc(r.id)+'"><time>'+esc(timeOf(r.at))+'</time><span class="pin"></span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(r.itemType==='task'?'Срок поручения':kindText(r))+'</small></span></button>').join('')||'<p class="empty">Нет дел на этой странице.</p>')+'</div>';
  const range=days[0].toLocaleDateString('ru-RU',{day:'numeric',month:'short'})+' — '+days[6].toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'});
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
- root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Мои активные поручения. Часовой пояс: ${esc(zone)}.</p></div><button class="ghost" data-action="reload">Обновить</button></div>
+ root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
  <div class="calendar-layout"><section class="panel"><div class="week-toolbar"><h2>${esc(range)}</h2><div class="controls"><button class="square" data-action="week" data-offset="-1" aria-label="Предыдущая неделя">${I('left')}</button><button class="ghost" data-action="today">Сегодня</button><button class="square" data-action="week" data-offset="1" aria-label="Следующая неделя">${I('chev')}</button></div></div>
- <div class="week-grid">${days.map((d,i)=>'<div class="day-col '+(dayIndex===i?'active':'')+'"><button class="day-select" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong></button>'+ (grouped[i].map(card).join('')||'<div class="day-empty">Нет сроков</div>')+'</div>').join('')}</div>
+ <div class="week-grid">${days.map((d,i)=>'<div class="day-col '+(dayIndex===i?'active':'')+'"><button class="day-select" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong></button>'+ (grouped[i].map(card).join('')||'<div class="day-empty">Нет дел</div>')+'</div>').join('')}</div>
  <div class="week-mobile"><div class="mobile-days">${days.map((d,i)=>'<button class="'+(dayIndex===i?'active':'')+'" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong><span>'+grouped[i].length+'</span></button>').join('')}</div>${agenda(dayIndex)}</div>
- <div class="week-legend"><span><i class="dot" style="background:#6754cc"></i> Сроки поручений</span></div></section><aside class="calendar-aside vstack"><div class="panel day-card"><div class="eyebrow">ВЫБРАННЫЙ ДЕНЬ</div><strong class="num">${days[dayIndex].getDate()}</strong><h2>${esc(days[dayIndex].toLocaleDateString('ru-RU',{weekday:'long',month:'long'}))}</h2><p class="muted">${grouped[dayIndex].length} сроков на странице</p></div><section class="panel panel-pad"><h2>Повестка дня</h2>${agenda(dayIndex)}</section></aside></div>
- <p class="small muted">Показаны сроки загруженных поручений. Мероприятия и консультации еще не подключены.</p><div class="actions">${cursor?'<button class="ghost" data-action="first">Первая страница</button>':''}${rows.length===10?'<button class="ghost" data-action="next">Следующая страница</button>':''}</div>`;
+ <div class="week-legend"><span><i class="dot"></i> События</span><span><i class="dot" style="background:#6754cc"></i> Сроки поручений</span></div></section><aside class="calendar-aside vstack"><div class="panel day-card"><div class="eyebrow">ВЫБРАННЫЙ ДЕНЬ</div><strong class="num">${days[dayIndex].getDate()}</strong><h2>${esc(days[dayIndex].toLocaleDateString('ru-RU',{weekday:'long',month:'long'}))}</h2><p class="muted">${grouped[dayIndex].length} дел на странице</p></div><section class="panel panel-pad"><h2>Повестка дня</h2>${agenda(dayIndex)}</section></aside></div>
+ <p class="small muted">Сроки и события загружаются отдельными страницами. События доступны всем активным внутренним участникам вуза.</p><div class="actions">${cursor?'<button class="ghost" data-action="first">Первые сроки</button>':''}${rows.length===10?'<button class="ghost" data-action="next">Еще сроки</button>':''}${eventCursor?'<button class="ghost" data-action="event-first">Первые события</button>':''}${eventRows.length===20?'<button class="ghost" data-action="event-next">Еще события</button>':''}</div>`;
 }
 function render(){
  root.setAttribute('aria-busy',String(busy));
@@ -99,11 +103,23 @@ function renderHome(){
  <section class="panel day-summary"><div class="summary-top"><div><div class="eyebrow">МОЯ АКТИВНОСТЬ</div><h2>Личный обзор</h2></div></div><div class="summary-numbers"><button data-route="tasks"><b>${rows.length}</b><span>поручений на странице</span>${I('chev')}</button><button data-route="tasks"><b>${unfinished.length}</b><span>активных на странице</span>${I('chev')}</button><button data-route="tasks"><b>${done}</b><span>завершено на странице</span>${I('chev')}</button></div><div class="summary-foot">Показатели только по первой странице, без оценки общей продуктивности.</div></section></div>
  <div class="home-main"><section class="panel day-tasks"><div class="panel-head"><h2>Мои поручения</h2><button class="text-btn" data-route="tasks">Все задачи</button></div>${rows.map(row=>'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button>'+badge(row.state)+'</div>').join('')||'<p class="empty">Нет записей.</p>'}</section><section class="panel panel-pad"><h2>Сегодня</h2><p class="muted">Календарь и сообщения пока не подключены к серверу.</p><button class="ghost" data-route="projects">Все проекты</button></section></div>`;
 }
+function eventDetail(r){
+ showDialog(r.title,'<p class="eyebrow">'+(r.kind==='consultation'?'Консультация':'Мероприятие')+'</p><p>'+esc(niceDate(r.starts_at))+' — '+esc(niceDate(r.ends_at))+'</p><p style="overflow-wrap:anywhere">'+esc(r.location||'Место не указано')+'</p><p class="detail-text" style="overflow-wrap:anywhere">'+esc(r.description||'Описание не указано')+'</p>'+(r.has_announcement?'<p class="pill">Объявление создано</p>':''));
+}
+function createEvent(){
+ if(!canPublishEvent())return;
+ showDialog('Новое событие','<form class="form" id="create-event" data-id="'+crypto.randomUUID()+'"><p class="small">Событие увидят все активные внутренние участники вуза. Для консультации автоматически создается объявление.</p><label>Тип<select class="field" name="kind"><option value="event">Мероприятие</option><option value="consultation">Консультация</option></select></label><label>Название<input class="input-full" name="title" required minlength="2" maxlength="150"></label><label>Начало<input class="input-full" name="start" type="datetime-local" required></label><label>Окончание<input class="input-full" name="end" type="datetime-local" required></label><label>Место<input class="input-full" name="location" maxlength="150"></label><label>Описание<textarea name="description" maxlength="1000"></textarea></label><button class="btn" type="submit">Опубликовать событие</button></form>');
+}
 async function load(){
  if(!active())return;
  const args={after:cursor};
  if(route==='tasks'){args.projectId=selected;args.state=taskFilter;args.mine=mineOnly;}
- if(route==='calendar'){const {start,end}=weekBounds();args.start=utc(start);args.end=utc(end);args.pageSize=10;}
+ if(route==='calendar'){
+  const {start,end}=weekBounds();args.start=utc(start);args.end=utc(end);args.pageSize=10;
+  const [tasks,events]=await Promise.all([call('work/calendar',args),call('work/events',{start:args.start,end:args.end,after:eventCursor,pageSize:20})]);
+  if(!Array.isArray(tasks)||!Array.isArray(events))throw Error('Invalid calendar page');
+  rows=tasks;eventRows=events;render();return;
+ }
  rows=route==='home'?await call('work/tasks',{mine:true,pageSize:10}):await call('work/'+route,args);
  if(!Array.isArray(rows))throw Error('Invalid page');
  render();
@@ -210,11 +226,14 @@ document.addEventListener('click',e=>{
  if(a==='close'){if(!busy){modal.close();modal.replaceChildren()}return}
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;dayIndex=(new Date().getDay()+6)%7}modal.close();await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;eventCursor=null;dayIndex=(new Date().getDay()+6)%7}modal.close();await load();return}
   if(a==='reload'){await load();return}
-  if(route==='calendar'&&a==='week'){const shift=Number(b.dataset.offset);if(shift===1||shift===-1){weekOffset+=shift;cursor=null;await load()}return}
-  if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=(new Date().getDay()+6)%7;cursor=null;await load();return}
+  if(route==='calendar'&&a==='week'){const shift=Number(b.dataset.offset);if(shift===1||shift===-1){weekOffset+=shift;cursor=null;eventCursor=null;await load()}return}
+  if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=(new Date().getDay()+6)%7;cursor=null;eventCursor=null;await load();return}
   if(route==='calendar'&&a==='day'){const i=Number(b.dataset.day);if(Number.isInteger(i)&&i>=0&&i<7){dayIndex=i;render()}return}
+  if(route==='calendar'&&(a==='event-first'||a==='event-next')){eventCursor=a==='event-next'?eventRows.at(-1)?.id:null;await load();return}
+  if(route==='calendar'&&a==='event-detail'){const r=eventRows.find(r=>r.id===b.dataset.id);if(r)eventDetail(r);return}
+  if(route==='calendar'&&a==='create-event'){createEvent();return}
   if(a==='filter'){taskFilter=b.dataset.filter||null;cursor=null;await load();return}
   if(a==='mine'){mineOnly=!mineOnly;cursor=null;await load();return}
   if(a==='view'){if(['list','board'].includes(b.dataset.view)){taskView=b.dataset.view;render()}return}
@@ -238,9 +257,20 @@ document.addEventListener('click',e=>{
 });
 modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 document.addEventListener('submit',e=>{
- const f=e.target;if(!['create-project','create-task','reason','submit-result'].includes(f.id))return;e.preventDefault();
+ const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
  void exclusive(async()=>{
+  if(f.id==='create-event'){
+    const start=new Date(get('start')),end=new Date(get('end'));
+    if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start||end-start>86400000){notice('Укажите корректное время события продолжительностью до 24 часов');return}
+    await call('work/create-event',{eventId:f.dataset.id,kind:get('kind'),title:get('title'),start:utc(start),end:utc(end),description:get('description'),location:get('location')});
+    // Select the week containing the new event, not an unrelated current week.
+    weekOffset=0;const base=weekBounds().start;
+    const civil=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());
+    weekOffset=Math.floor((civil(start)-civil(base))/604800000);
+    dayIndex=(start.getDay()+6)%7;cursor=null;eventCursor=null;
+    modal.close();await load();notice('Событие опубликовано');return;
+  }
   if(f.id==='submit-result'){const links=data.getAll('links').map(v=>String(v).trim()).filter(Boolean);await mutate(f.dataset.id,'submit',null,{result:get('result'),links});return}
   if(f.id==='reason'){await mutate(f.dataset.id,f.dataset.transition,get('reason'));return}
   if(f.id==='create-project'){

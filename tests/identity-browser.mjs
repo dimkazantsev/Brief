@@ -187,6 +187,18 @@ export async function browsers({dir, origin, port, running, check}) {
         check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth<=innerWidth+1',args:[]},'calendar width'),'Calendar overflow');
         await workNav('tasks');
       },
+      async workEvent(title) {
+        await workNav('calendar');
+        await workReady();
+        const day=await run('/execute/sync',{script:"return (new Date().getDay()+6)%7",args:[]},'event day');
+        await run(await element("//div[contains(@class,'mobile-days')]//button[@data-day='"+day+"']",'event day')+'/click',{},'event day');
+        await workReady();
+        await run(await element("//div[contains(@class,'week-mobile')]//button[@data-action='event-detail'][.//strong[.='"+title+"']]",'consultation')+'/click',{},'consultation');
+        await see('Объявление создано');
+        await see('QA event details');
+        await button('Закрыть');
+        await workNav('tasks');
+      },
       async workFilterBoard(title) {
         await run(await element("//button[@data-action='filter' and @data-filter='done']",'completed filter')+'/click',{},'completed filter');
         await element("//button[@data-action='filter' and @data-filter='done' and @aria-pressed='true']",'completed selected');

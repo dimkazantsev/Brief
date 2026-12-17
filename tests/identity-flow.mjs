@@ -358,11 +358,33 @@ async function exercise(origin, provider) {
     await student('work/calendar',{...range,orgId:randomUUID()},403);
     await student('work/calendar',{...range,end:'2099-01-01T00:00:00Z'},400);
     await student('work/calendar',{...range,pageSize:21},400);
+    const eventId=randomUUID(),consultationId=randomUUID();
+    const eventEnd=new Date(+due+3600000);
+    const eventBody={orgId,eventId,kind:'event',title:'QA public event',start:stamp(due),end:stamp(eventEnd),description:'QA event details',location:'QA room'};
+    await student('work/create-event',eventBody,403);
+    await owner('work/create-event',{...eventBody,orgId:randomUUID()},403);
+    check((await owner('work/create-event',eventBody)).result===eventId,'Event publication');
+    const consultation={...eventBody,eventId:consultationId,kind:'consultation',title:'QA consultation'};
+    check((await owner('work/create-event',consultation)).result===consultationId,'Consultation publication');
+    await owner('work/create-event',consultation,400);
+    await owner('work/create-event',{...eventBody,eventId:randomUUID(),end:stamp(due)},400);
+    await owner('work/create-event',{...consultation,eventId:eventId},400);
+    check(sql("select count(*) from brief.announcements where org_id='"+orgId+"' and id='"+eventId+"';",'rollback announcement')==='0','Failed event left announcement');
+    check(sql("select count(*) from brief.events e join brief.announcements a on (a.org_id,a.id)=(e.org_id,e.announcement_id) where e.org_id='"+orgId+"' and e.id='"+consultationId+"';",'linked announcement')==='1','Consultation announcement missing');
+    const events=(await student('work/events',range)).result;
+    check(events.length===2&&events.some(x=>x.id===consultationId&&x.has_announcement)&&events.some(x=>x.id===eventId&&!x.has_announcement),'Published events');
+    const firstEvent=(await student('work/events',{...range,pageSize:1})).result;
+    const nextEvent=(await student('work/events',{...range,pageSize:1,after:firstEvent[0].id})).result;
+    check(nextEvent.length===1&&nextEvent[0].id!==firstEvent[0].id,'Event paging');
+    await student('work/events',{...range,orgId:randomUUID()},403);
+    await student('work/events',{...range,end:'2099-01-01T00:00:00Z'},400);
+    console.log('PASS scoped event publication, transactional consultation announcement, rollback and keyset');
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workCreateTask('QA UI Task',studentId);
     await ui.student.openWork('Поручения');
     await ui.student.workCalendar('QA calendar deadline');
+    await ui.student.workEvent('QA consultation');
     await ui.student.workFilterBoard('QA UI Task');
     await ui.student.workAction('QA UI Task','Принять','В работе');
     await ui.student.workAction('QA UI Task','На проверку','На проверке');
@@ -389,6 +411,7 @@ async function exercise(origin, provider) {
     check((await context()).state==='suspended','Suspension missing');
     await student('access/invite',{orgId,role:'student'},403);
     await student('work/tasks',{orgId},403);
+    await student('work/events',range,403);
     await student('work/history',{orgId,taskId},403);
     await student('work/results',{orgId,taskId},403);
     await student('work/candidates',{orgId,projectId},403);
@@ -484,7 +507,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

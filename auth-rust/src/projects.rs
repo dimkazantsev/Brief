@@ -20,6 +20,8 @@ const ROUTES: &[&str] = &[
     "submit-result",
     "results",
     "calendar",
+    "events",
+    "create-event",
 ];
 
 pub(super) fn known_route(path: &str) -> bool {
@@ -149,6 +151,37 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             (
                 "calendar_task_page",
                 json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":task_page_size(body)?}),
+            )
+        }
+        "events" if cursor(body) => {
+            let start = field(body, "start");
+            let end = field(body, "end");
+            if !utc_timestamp(start) || !utc_timestamp(end) || start >= end {
+                return None;
+            }
+            (
+                "published_event_page",
+                json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
+            )
+        }
+        "create-event" if uuid(field(body, "eventId")) && text(title, 2, 150) => {
+            let kind = field(body, "kind");
+            let start = field(body, "start");
+            let end = field(body, "end");
+            let description = body.get("description")?.as_str()?;
+            let location = body.get("location")?.as_str()?;
+            if !matches!(kind, "event" | "consultation")
+                || !utc_timestamp(start)
+                || !utc_timestamp(end)
+                || start >= end
+                || description.chars().count() > 1000
+                || location.chars().count() > 150
+            {
+                return None;
+            }
+            (
+                "publish_calendar_event",
+                json!({"o":org,"e":field(body,"eventId"),"k":kind,"n":title,"descr":description,"place":location,"starts":start,"ends":end}),
             )
         }
         "history" if uuid(task) && cursor(body) => (
@@ -285,6 +318,23 @@ mod tests {
     const O: &str = "20000000-0000-0000-0000-000000000001";
     const A: &str = "10000000-0000-0000-0000-000000000001";
     const B: &str = "10000000-0000-0000-0000-000000000002";
+    #[test]
+    fn event_publication_has_bounded_fields() {
+        let b = json!({"orgId":O,"eventId":A,"kind":"consultation","title":"QA event","start":"2026-12-17T10:00:00Z","end":"2026-12-17T11:00:00Z","description":"QA","location":"Room"});
+        let (rpc, data) = payload("/api/work/create-event", &b).unwrap();
+        assert_eq!(rpc, "publish_calendar_event");
+        assert_eq!(data["k"], "consultation");
+        let mut invalid = b.clone();
+        invalid["kind"] = json!("lesson");
+        assert!(payload("/api/work/create-event", &invalid).is_none());
+        invalid = b.clone();
+        invalid["end"] = b["start"].clone();
+        assert!(payload("/api/work/create-event", &invalid).is_none());
+        invalid = b;
+        invalid["description"] = json!("x".repeat(1001));
+        assert!(payload("/api/work/create-event", &invalid).is_none());
+        assert!(payload("/api/work/events", &json!({"orgId":O,"start":"2026-12-14T00:00:00Z","end":"2026-12-21T00:00:00Z","pageSize":21})).is_none());
+    }
     #[test]
     fn calendar_range_is_explicit_and_bounded() {
         let body = json!({"orgId":O,"start":"2026-12-14T00:00:00Z","end":"2026-12-21T00:00:00Z","pageSize":10});
