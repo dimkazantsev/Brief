@@ -733,8 +733,21 @@ mod tests {
     fn extracted_timetable_requires_confirmation() {
         let mut b = json!({"orgId":O,"group":"QA","week":"2026-12-14","table":"1\t09:00\t10:30\tQA lesson\tQA room","confirmed":true});
         let (rpc, data) = payload("/api/work/import-timetable", &b).unwrap();
-        assert_eq!(rpc, "import_group_timetable");
+        assert_eq!(rpc, "import_group_timetable_tracked");
         assert_eq!(data["entries"][0]["day"], 1);
+        assert!(data["expected"].is_null());
+        assert!(data["s"].is_null());
+        b["source"] = json!("https://www.asu.ru/timetable/students/7/1/");
+        b["expectedRevision"] = json!("a".repeat(64));
+        let (_, tracked) = payload("/api/work/import-timetable", &b).unwrap();
+        assert_eq!(
+            tracked["s"],
+            "https://www.asu.ru/timetable/students/7/1/?file=1.ics"
+        );
+        assert_eq!(tracked["expected"], b["expectedRevision"]);
+        b["source"] = json!("https://example.invalid/");
+        assert!(payload("/api/work/import-timetable", &b).is_none());
+        b.as_object_mut().unwrap().remove("source");
         b["confirmed"] = json!(false);
         assert!(payload("/api/work/import-timetable", &b).is_none());
         b["confirmed"] = json!(true);
@@ -745,7 +758,7 @@ mod tests {
     fn timetable_import_is_bounded() {
         let mut b = json!({"orgId":O,"group":"QA","week":"2026-12-14","entries":[{"day":1,"start":"09:00","end":"10:30","title":"QA lesson","location":""}]});
         let (rpc, _) = payload("/api/work/import-timetable", &b).unwrap();
-        assert_eq!(rpc, "import_group_timetable");
+        assert_eq!(rpc, "import_group_timetable_tracked");
         b["entries"] = json!([]);
         assert!(payload("/api/work/import-timetable", &b).is_none());
     }
