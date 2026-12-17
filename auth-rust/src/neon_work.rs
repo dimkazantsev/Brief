@@ -308,7 +308,11 @@ mod tests {
         let s = Uuid::from_u128(2);
         let o = Uuid::from_u128(3);
         let body = json!({"orgId":o.to_string(),"eventId":u.to_string(),"sessionId":"forged"});
-        for path in ["/api/work/event-detail", "/api/work/export-event", "/api/work/event-participants"] {
+        for path in [
+            "/api/work/event-detail",
+            "/api/work/export-event",
+            "/api/work/event-participants",
+        ] {
             let q = query(path, &body, u, s, o).unwrap();
             assert_eq!(q["query"], EXTRA);
             assert_eq!(q["params"][1], s.to_string());
