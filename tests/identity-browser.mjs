@@ -275,6 +275,10 @@ export async function browsers({dir, origin, port, running, check}) {
             await run('/goog/cdp/execute',{cmd:'Emulation.setDeviceMetricsOverride',params:{width:w,height:900,deviceScaleFactor:1,mobile:false}},'viewport '+w);
             const dimensions=await run('/execute/sync',{script:"return {width:innerWidth,scroll:document.documentElement.scrollWidth,root:document.querySelector('#work').scrollWidth,client:document.querySelector('#work').clientWidth}",args:[]},'work geometry '+route+' '+w);
             check(dimensions.width===w&&dimensions.scroll<=w+1&&dimensions.root<=dimensions.client+1,'Work geometry '+route+' '+w+' '+JSON.stringify(dimensions));
+            if(route==='tasks'){
+              const layout=await run('/execute/sync',{script:"const rows=[...document.querySelectorAll('#work .work-task-row')]; const overlap=(a,b)=>a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1; return {count:rows.length,noticeHidden:document.querySelector('#notice').hidden,valid:rows.every(r=>{const a=r.querySelector('.task-open'),b=r.querySelector('.work-task-due'),c=r.querySelector('.pill');const boxes=[a,b,c].map(x=>x.getBoundingClientRect());return boxes[0].height>=44&&!overlap(boxes[0],boxes[1])&&!overlap(boxes[0],boxes[2])&&!overlap(boxes[1],boxes[2])&&[a,b,c].every(x=>x.scrollWidth<=x.clientWidth+1)})}",args:[]},'task row collision '+w);
+              check(layout.count>0&&layout.valid&&layout.noticeHidden,'Task row/notice regression '+w+' '+JSON.stringify(layout));
+            }
             // This browser has only disposable synthetic accounts and records.
             // Capture the actual connected surface, never registration, secrets or real data.
             if((route==='projects'&&w===1440)||(route==='tasks'&&w===393)){
@@ -286,7 +290,7 @@ export async function browsers({dir, origin, port, running, check}) {
           }
           await run('/goog/cdp/execute',{cmd:'Emulation.clearDeviceMetricsOverride',params:{}},'restore viewport');
         }
-        console.log('PASS connected project/task geometry at 320, 393, 768, 1024, 1440');
+        console.log('PASS connected project/task geometry and task row collision checks at 320, 393, 768, 1024, 1440');
       },
       async workLoadRecovery() {
         await workNav('tasks');

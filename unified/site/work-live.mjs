@@ -23,6 +23,7 @@ let recipientAfter=null,recipientChoices=new Map();
 let templateRows=[],templateAfter=null;
 const canPublishEvent=()=>['owner','moderator'].includes(context?.role);
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
+const clearNotice=()=>{$('#notice').hidden=true;$('#notice').textContent=''};
 async function request(path,body){
  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:body===undefined?{}:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
  if(!response.ok){const e=new Error('HTTP '+response.status);e.status=response.status;try{e.code=(await response.json()).error}catch{}throw e}
@@ -107,9 +108,9 @@ function render(){
  const add=(manager()&&(route==='projects'||!selected||selectedProject?.can_manage))?'<button class="btn" data-action="create">'+(route==='projects'?'Новый проект':'Новое поручение')+'</button>':'';
  const list=rows.length?rows.map(row=>route==='projects'
  ?projectCard(row)
- :'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;white-space:normal;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button><span class="row-main small">'+esc(niceDate(row.due_at))+'</span>'+badge(row.state)+'</div>').join('')
+ :'<div class="row work-task-row"><button class="task-open" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button><span class="work-task-due small">'+esc(niceDate(row.due_at))+'</span>'+badge(row.state)+'</div>').join('')
  :'<p class="empty">Нет записей на этой странице.</p>';
- root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>'+esc(route==='tasks'&&selectedProject?selectedProject.title:'Данные PostgreSQL через Rust API')+'</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div>'+(route==='tasks'?taskControls():directionControls())+(route==='tasks'&&taskView==='board'?board():'<section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section>')+'<div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
+ root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>'+esc(route==='tasks'&&selectedProject?selectedProject.title:route==='projects'?'Проекты по направлениям и ход выполнения поручений.':'Сроки, исполнители и текущий статус поручений.')+'</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div>'+(route==='tasks'?taskControls():directionControls())+(route==='tasks'&&taskView==='board'?board():'<section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section>')+'<div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
 }
 function renderHome(){
  const unfinished=rows.filter(r=>!['done','declined','cancelled'].includes(r.state));
@@ -317,6 +318,7 @@ async function mutate(taskId,action,reason,result=null){
 async function exclusive(fn){
  if(busy||!active())return;
  busy=true;
+ if(['home','projects','tasks'].includes(route))clearNotice();
  root.setAttribute('aria-busy','true');
  const controls=[...document.querySelectorAll('button')].filter(b=>!b.disabled);
  for(const b of controls)b.disabled=true;
@@ -331,7 +333,7 @@ document.addEventListener('click',e=>{
  if(!modal.open)pendingFocus={action:a,id:b.dataset.id,route:b.dataset.route,element:b};
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;selectedProject=null;dialogTask=null;cursor=null;taskFilter=null;mineOnly=b.dataset.mine==='true';reviewOnly=false;directionFilter=null;if(route==='calendar'){weekOffset=0;eventCursor=null;lessonCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;if(['home','projects','tasks'].includes(b.dataset.route))clearNotice();route=b.dataset.route;selected=null;selectedProject=null;dialogTask=null;cursor=null;taskFilter=null;mineOnly=b.dataset.mine==='true';reviewOnly=false;directionFilter=null;if(route==='calendar'){weekOffset=0;eventCursor=null;lessonCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
   if(a==='reload'){await load();return}
   if(route==='announcements'&&(a==='first'||a==='next')){cursor=a==='next'?announcementRows.at(-1)?.id:null;await load();return}
   if(route==='announcements'&&a==='announcement-detail'){const r=announcementRows.find(x=>x.id===b.dataset.id);if(r)announcementDetail(r);return}

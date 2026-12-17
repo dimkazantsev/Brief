@@ -36,3 +36,16 @@ body{min-height:100dvh}.labbar{display:none!important}.top{position:sticky;top:0
 /* Main view reading order is also the mobile priority order. */
 .home-main{align-items:start;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr)}.home-main .home-project-head{margin:0 0 10px}.home-projects{min-width:0}.home-main .quick-links{grid-column:1/-1}.quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.quick-grid .row{border-bottom:0;border-right:1px solid var(--line)}.quick-grid .row:last-child{border-right:0}.home-schedule{align-self:stretch}.campus-news{align-self:stretch}.home-project-grid .project-card{height:100%}.focus-graphic{pointer-events:none}
 @media(max-width:760px){.home-main{grid-template-columns:1fr}.quick-grid{grid-template-columns:1fr}.quick-grid .row{border-right:0;border-bottom:1px solid var(--line)}.quick-grid .row:last-child{border-bottom:0}.home-main .home-projects{order:0}.home-main .quick-links{grid-column:auto}}
+
+/* Connected work list: prevent collisions between title, deadline and status.
+   Existing Atlas tokens, row density and desktop/mobile navigation are retained. */
+#work .work-task-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,12rem) minmax(0,7rem);column-gap:12px;align-items:center}
+#work .work-task-row .task-open{min-width:0;min-height:44px;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:0}
+#work .work-task-due{min-width:0;overflow-wrap:anywhere;color:var(--muted)}
+#work .work-task-row .pill{justify-self:end;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+@media(max-width:760px){
+ #work .work-task-row{grid-template-columns:minmax(0,1fr) minmax(0,92px);column-gap:8px;row-gap:0}
+ #work .work-task-row .task-open{grid-column:1;grid-row:1}
+ #work .work-task-row .work-task-due{grid-column:1;grid-row:2;margin-top:-3px}
+ #work .work-task-row .pill{grid-column:2;grid-row:1 / span 2}
+}
