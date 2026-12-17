@@ -267,7 +267,8 @@ async fn reviewed_preview(
     }
     data["revision"] = json!(revision);
     data["previousCount"] = r.body["active"].clone();
-    data["diff"] = json!({"added":count("added"),"removed":count("removed"),"retained":count("retained")});
+    data["diff"] =
+        json!({"added":count("added"),"removed":count("removed"),"retained":count("retained")});
     reply(200, json!({"result":data}), vec![])
 }
 
