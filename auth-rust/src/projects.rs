@@ -200,10 +200,27 @@ mod tests {
     fn scoped_read_routes_are_bounded() {
         let b = json!({"orgId":O,"taskId":A,"pageSize":20,"after":B});
         assert_eq!(payload("/api/work/history", &b).unwrap().1["after_id"], B);
-        assert!(payload("/api/work/history", &json!({"orgId":O,"taskId":A,"pageSize":21})).is_none());
+        assert!(
+            payload(
+                "/api/work/history",
+                &json!({"orgId":O,"taskId":A,"pageSize":21})
+            )
+            .is_none()
+        );
         assert!(payload("/api/work/candidates", &json!({"orgId":O})).is_none());
-        assert!(payload("/api/work/candidates", &json!({"orgId":O,"projectId":A,"pageSize":41})).is_none());
-        assert_eq!(payload("/api/work/managed-projects", &json!({"orgId":O})).unwrap().0, "managed_project_page");
+        assert!(
+            payload(
+                "/api/work/candidates",
+                &json!({"orgId":O,"projectId":A,"pageSize":41})
+            )
+            .is_none()
+        );
+        assert_eq!(
+            payload("/api/work/managed-projects", &json!({"orgId":O}))
+                .unwrap()
+                .0,
+            "managed_project_page"
+        );
     }
     #[test]
     fn versions_and_reasons_are_mandatory() {
