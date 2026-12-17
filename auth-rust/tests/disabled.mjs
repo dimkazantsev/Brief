@@ -79,3 +79,27 @@ try{
   assert.equal((await fetch(neonBase+'/api/work/events',{method:'POST',body:'{}'})).status,503);
   console.log('PASS isolated Neon session QA, forged bearer denied, signup and work transport disabled');
 }finally{neonChild.kill()}
+
+const runtimeUrl=new URL(['postgresql://ep-example.c-10.eu-central-1.aws','neon.tech/brief_rust04a_qa?sslmode=require'].join('.'));
+runtimeUrl.username='brief_rust04a_runtime';
+runtimeUrl.password='synthetic-fixture';
+const runtimeOrg='20000000-0000-0000-0000-000000000001';
+for(const extra of [{BRIEF_ORG_ID:''},{BRIEF_NEON_RUNTIME_DSN:'invalid'},{BRIEF_PUBLIC_QA:'true'}]){
+  assert.equal(spawnSync(exe,[],{env:{...neonEnv,BRIEF_NEON_RUNTIME_DSN:runtimeUrl.href,BRIEF_ORG_ID:runtimeOrg,...extra},timeout:3000,stdio:'ignore'}).status,1);
+}
+const workProbe=createServer();workProbe.listen(0,'127.0.0.1');await once(workProbe,'listening');
+const workPort=workProbe.address().port;await new Promise(r=>workProbe.close(r));
+const workBase='http://127.0.0.1:'+workPort;
+const workChild=spawn(exe,[],{env:{...neonEnv,PORT:String(workPort),BRIEF_NEON_RUNTIME_DSN:runtimeUrl.href,BRIEF_ORG_ID:runtimeOrg},stdio:'ignore'});
+try{
+  let config;
+  for(let i=0;i<60;i++){try{config=await(await fetch(workBase+'/api/config',{signal:AbortSignal.timeout(1000)})).json();break}catch{await delay(100)}}
+  assert.equal(config.workBackend,'neon-qa-configured');
+  assert.equal(config.organizationId,runtimeOrg);
+  const post={method:'POST',headers:{origin:neonEnv.BRIEF_ORIGIN,'content-type':'application/json'},body:JSON.stringify({orgId:runtimeOrg})};
+  assert.equal((await fetch(workBase+'/api/work/announcements',post)).status,401);
+  assert.equal((await fetch(workBase+'/api/work/projects',post)).status,503);
+  assert.equal((await fetch(workBase+'/api/work/announcements',{...post,headers:{'content-type':'application/json'}})).status,403);
+  assert.equal((await fetch(workBase+'/api/auth/signup',post)).status,503);
+  console.log('PASS configured Neon work boundary rejects missing sessions and unrelated routes');
+}finally{workChild.kill()}

@@ -1,0 +1,277 @@
+//! Parameterized SQL-over-HTTPS for the private Neon QA boundary.
+//! No caller-supplied SQL, DSN, role, host, user ID or session ID.
+use super::{Response, error, projects, reply, unavailable};
+use axum::http::HeaderValue;
+use reqwest::{Client, Url, redirect::Policy};
+use serde_json::{Value, json};
+use std::time::Duration;
+use uuid::Uuid;
+
+const ROLE: &str = "brief_rust04a_runtime";
+const DB: &str = "/brief_rust04a_qa";
+const MAX_RESPONSE: usize = 512 * 1024;
+const READ: &str = "select brief.neon_work_read($1::uuid,$2::uuid,$3::uuid,$4::text,$5::timestamptz,$6::timestamptz,$7::uuid,$8::integer)::text";
+const WRITE: &str =
+    "select brief.neon_work_write($1::uuid,$2::uuid,$3::uuid,$4::text,$5::jsonb)::text";
+
+#[derive(Clone)]
+pub(super) struct WorkClient {
+    client: Client,
+    endpoint: Url,
+    credential: HeaderValue,
+    org: Uuid,
+}
+
+fn sql_endpoint(dsn: &str, auth: &Url) -> Result<Url, &'static str> {
+    let url = Url::parse(dsn).map_err(|_| "invalid runtime DSN")?;
+    let host = url.host_str().ok_or("missing runtime host")?;
+    let auth_host = auth.host_str().ok_or("missing auth host")?;
+    if !matches!(url.scheme(), "postgres" | "postgresql")
+        || url.username() != ROLE
+        || url.password().is_none_or(str::is_empty)
+        || url.path() != DB
+        || url.port().is_some_and(|p| p != 5432)
+        || url.fragment().is_some()
+        || !host.starts_with("ep-")
+        || !host.ends_with(".aws.neon.tech")
+        || auth_host.replacen(".neonauth.", ".", 1) != host
+    {
+        return Err("runtime must use dedicated non-owner Neon QA credentials");
+    }
+    let mut ssl = false;
+    let mut binding = false;
+    for (key, value) in url.query_pairs() {
+        match (key.as_ref(), value.as_ref()) {
+            ("sslmode", "require") if !ssl => ssl = true,
+            ("channel_binding", "require") if !binding => binding = true,
+            _ => return Err("invalid runtime DSN options"),
+        }
+    }
+    if !ssl {
+        return Err("runtime TLS required");
+    }
+    let (_, suffix) = host.split_once('.').ok_or("invalid runtime host")?;
+    Url::parse(&format!("https://api.{suffix}/sql")).map_err(|_| "invalid SQL endpoint")
+}
+
+fn route(path: &str) -> Option<(&str, bool)> {
+    let route = path.strip_prefix("/api/work/")?;
+    match route {
+        "calendar" | "timetable" | "events" | "announcements" => Some((route, false)),
+        "create-event" | "change-event" | "cancel-event" | "signup-event" | "withdraw-event"
+        | "create-announcement" | "acknowledge-announcement" => Some((route, true)),
+        _ => None,
+    }
+}
+
+pub(super) fn supported(path: &str) -> bool {
+    route(path).is_some()
+}
+
+fn query(path: &str, body: &Value, user: Uuid, session: Uuid, org: Uuid) -> Option<Value> {
+    let (route, write) = route(path)?;
+    if body.get("orgId")?.as_str()? != org.to_string() || user.is_nil() || session.is_nil() {
+        return None;
+    }
+    let (rpc, mut data) = projects::payload(path, body)?;
+    if write {
+        // Never allow the legacy unversioned signup/withdraw fallback.
+        if matches!(route, "signup-event" | "withdraw-event") && rpc != "event_signup_versioned" {
+            return None;
+        }
+        data.as_object_mut()?.remove("o");
+        let payload = serde_json::to_string(&data).ok()?;
+        if payload.len() > 16 * 1024 {
+            return None;
+        }
+        Some(json!({"query":WRITE,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}))
+    } else {
+        Some(json!({"query":READ,"params":[user.to_string(),session.to_string(),org.to_string(),route,data["window_start"],data["window_end"],data["after_id"],data["page_size"].as_u64()?.to_string()]}))
+    }
+}
+
+fn result(value: &Value) -> Option<Value> {
+    if value.get("rowCount")?.as_u64()? != 1 {
+        return None;
+    }
+    let rows = value.get("rows")?.as_array()?;
+    if rows.len() != 1 {
+        return None;
+    }
+    let row = rows.first()?.as_array()?;
+    if row.len() != 1 {
+        return None;
+    }
+    serde_json::from_str(row.first()?.as_str()?).ok()
+}
+
+fn denied(path: &str, status: u16, code: &str) -> Response {
+    match code {
+        "42501" => error(403, "operation_denied"),
+        "40001" if matches!(path, "/api/work/create-event" | "/api/work/create-announcement") => {
+            error(409, "creation_conflict")
+        }
+        "40001" => error(409, "stale_version"),
+        "23514" if path == "/api/work/signup-event" => error(409, "event_full"),
+        _ if status == 429 => error(429, "try_later"),
+        _ if status >= 500 => unavailable(),
+        _ => error(400, "operation_denied"),
+    }
+}
+
+impl WorkClient {
+    pub(super) fn new(dsn: &str, auth: &Url, org: &str) -> Result<Self, &'static str> {
+        let endpoint = sql_endpoint(dsn, auth)?;
+        let org = Uuid::parse_str(org).map_err(|_| "invalid QA organization")?;
+        if org.is_nil() {
+            return Err("invalid QA organization");
+        }
+        let mut credential = HeaderValue::from_str(dsn).map_err(|_| "invalid runtime DSN")?;
+        credential.set_sensitive(true);
+        let client = Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(8))
+            .build()
+            .map_err(|_| "runtime TLS configuration failed")?;
+        Ok(Self {
+            client,
+            endpoint,
+            credential,
+            org,
+        })
+    }
+
+    pub(super) fn org(&self) -> Uuid {
+        self.org
+    }
+
+    pub(super) async fn handle(
+        &self,
+        path: &str,
+        body: &Value,
+        user: Uuid,
+        session: Uuid,
+    ) -> Response {
+        if body.get("orgId").and_then(Value::as_str) != Some(self.org.to_string().as_str()) {
+            return error(403, "organization_scope");
+        }
+        let Some(query) = query(path, body, user, session, self.org) else {
+            return error(400, "invalid_payload");
+        };
+        let mut response = match self
+            .client
+            .post(self.endpoint.clone())
+            .header("Neon-Connection-String", self.credential.clone())
+            .header("Neon-Raw-Text-Output", "true")
+            .header("Neon-Array-Mode", "true")
+            .json(&query)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(_) => return unavailable(),
+        };
+        let status = response.status().as_u16();
+        if response.content_length().is_some_and(|n| n > MAX_RESPONSE as u64) {
+            return unavailable();
+        }
+        let mut bytes = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if chunk.len() <= MAX_RESPONSE - bytes.len() => {
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                _ => return unavailable(),
+            }
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            return unavailable();
+        };
+        if !(200..300).contains(&status) {
+            return denied(path, status, value["code"].as_str().unwrap_or(""));
+        }
+        match result(&value) {
+            Some(data) => reply(200, json!({"result":data}), vec![]),
+            None => unavailable(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const AUTH: &str = concat!(
+        "https://ep-example.neonauth.c-10.eu-central-1.aws.",
+        "neon.tech/brief_rust04a_qa/auth/get-session"
+    );
+    fn dsn() -> Url {
+        let mut u = Url::parse(concat!(
+            "postgresql://ep-example.c-10.eu-central-1.aws.",
+            "neon.tech/brief_rust04a_qa?sslmode=require"
+        ))
+        .unwrap();
+        u.set_username(ROLE).unwrap();
+        u.set_password(Some("synthetic-fixture")).unwrap();
+        u
+    }
+
+    #[test]
+    fn only_dedicated_non_owner_connection() {
+        let auth = Url::parse(AUTH).unwrap();
+        let url = dsn();
+        assert_eq!(
+            sql_endpoint(url.as_str(), &auth).unwrap().as_str(),
+            "https://api.c-10.eu-central-1.aws.neon.tech/sql"
+        );
+        let mut owner = url.clone();
+        owner.set_username("brief_qa_owner").unwrap();
+        assert!(sql_endpoint(owner.as_str(), &auth).is_err());
+        let mut wrong = url.clone();
+        wrong.set_path("/brief_qa");
+        assert!(sql_endpoint(wrong.as_str(), &auth).is_err());
+        let mut wrong_host = url.clone();
+        wrong_host.set_host(Some("other.invalid")).unwrap();
+        assert!(sql_endpoint(wrong_host.as_str(), &auth).is_err());
+        let mut options = url.clone();
+        options.set_query(Some("sslmode=require&options=untrusted"));
+        assert!(sql_endpoint(options.as_str(), &auth).is_err());
+    }
+
+    #[test]
+    fn fixed_query_parameters_and_version_guard() {
+        let u = Uuid::from_u128(1);
+        let s = Uuid::from_u128(2);
+        let o = Uuid::from_u128(3);
+        let body = json!({"orgId":o.to_string(),"userId":"forged","sessionId":"forged"});
+        let read = query("/api/work/announcements", &body, u, s, o).unwrap();
+        assert_eq!(read["query"], READ);
+        assert_eq!(read["params"][0], u.to_string());
+        assert_eq!(read["params"][1], s.to_string());
+        assert!(read["params"][4].is_null());
+        assert!(query("/api/work/projects", &body, u, s, o).is_none());
+        assert!(query("/api/work/announcements", &body, u, s, u).is_none());
+        let mut signup = json!({"orgId":o.to_string(),"eventId":u.to_string()});
+        assert!(query("/api/work/signup-event", &signup, u, s, o).is_none());
+        signup["version"] = json!(1);
+        let write = query("/api/work/signup-event", &signup, u, s, o).unwrap();
+        assert_eq!(write["query"], WRITE);
+        let payload: Value = serde_json::from_str(write["params"][4].as_str().unwrap()).unwrap();
+        assert_eq!(payload["expected"], 1);
+        assert!(payload.get("o").is_none());
+    }
+
+    #[test]
+    fn raw_result_shape_and_errors() {
+        assert_eq!(result(&json!({"rowCount":1,"rows":[["[]"]]})), Some(json!([])));
+        assert!(result(&json!({"rowCount":0,"rows":[]})).is_none());
+        assert!(result(&json!({"rowCount":1,"rows":[["[]","extra"]]})).is_none());
+        assert!(result(&json!({"rowCount":1,"rows":[[{}]]})).is_none());
+        assert_eq!(denied("/api/work/signup-event", 400, "40001").status(), 409);
+        assert_eq!(denied("/api/work/announcements", 400, "42501").status(), 403);
+    }
+}

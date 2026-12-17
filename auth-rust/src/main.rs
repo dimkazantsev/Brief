@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 mod access;
 mod neon_identity;
+mod neon_work;
 mod projects;
 mod public_qa;
 mod reminder_delivery;
@@ -104,7 +105,13 @@ fn configuration() -> Result<App, &'static str> {
         }
         let base = env::var("BRIEF_NEON_AUTH_URL").map_err(|_| "missing Neon auth URL")?;
         let origin = env::var("BRIEF_ORIGIN").map_err(|_| "missing QA origin")?;
-        Some(neon_identity::IdentityClient::new(&base, &origin)?)
+        let mut identity = neon_identity::IdentityClient::new(&base, &origin)?;
+        if let Some(dsn) = env::var_os("BRIEF_NEON_RUNTIME_DSN") {
+            let dsn = dsn.into_string().map_err(|_| "invalid Neon runtime DSN")?;
+            let org = env::var("BRIEF_ORG_ID").map_err(|_| "missing QA organization")?;
+            identity.enable_work(&dsn, &org)?;
+        }
+        Some(identity)
     } else {
         None
     };
@@ -370,7 +377,9 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
         let Some(_permit) = app.permits.try_acquire().ok() else {
             return error(429, "try_later");
         };
-        return identity.handle(&path, &method, &headers).await;
+        return identity
+            .handle(&path, &method, &headers, req.into_body())
+            .await;
     }
     if let Some(site) = &app.public_qa {
         if let Some(response) = site.respond(&path, &method) {

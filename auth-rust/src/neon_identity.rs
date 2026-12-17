@@ -1,7 +1,7 @@
-//! Isolated first step toward the Neon provider. No database or login routes.
+//! Isolated Neon session verification and optional private QA work transport.
 //! The real provider, not a decoded browser claim, determines session validity.
-use super::{Response, email_valid, error, exact_origin, loopback_origin, reply, unavailable};
-use axum::http::{HeaderMap, Method, header};
+use super::{Response, email_valid, error, exact_origin, loopback_origin, neon_work, reply, unavailable};
+use axum::{body::Body, http::{HeaderMap, Method, header}};
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -16,6 +16,7 @@ pub(super) struct IdentityClient {
     client: Client,
     endpoint: Url,
     origin: String,
+    work: Option<neon_work::WorkClient>,
 }
 
 fn endpoint(base: &str) -> Result<Url, &'static str> {
@@ -104,7 +105,13 @@ impl IdentityClient {
             client,
             endpoint,
             origin,
+            work: None,
         })
+    }
+
+    pub(super) fn enable_work(&mut self, dsn: &str, org: &str) -> Result<(), &'static str> {
+        self.work = Some(neon_work::WorkClient::new(dsn, &self.endpoint, org)?);
+        Ok(())
     }
 
     async fn identity(&self, token: &str) -> Result<Option<(Uuid, Uuid)>, ()> {
@@ -147,9 +154,44 @@ impl IdentityClient {
         path: &str,
         method: &Method,
         headers: &HeaderMap,
+        body: Body,
     ) -> Response {
         if path != "/api/auth/session" && path != "/api/config" {
-            return error(503, "neon_work_transport_disabled");
+            let Some(work) = &self.work else {
+                return error(503, "neon_work_transport_disabled");
+            };
+            if !neon_work::supported(path) {
+                return error(503, "neon_work_transport_disabled");
+            }
+            if method != Method::POST {
+                return error(405, "method");
+            }
+            if !exact_origin(headers, &self.origin) || !super::json_type(headers) {
+                return error(403, "origin_or_type");
+            }
+            let Some(token) = session_cookie(headers) else {
+                return error(401, "session_required");
+            };
+            let bytes = match tokio::time::timeout(
+                Duration::from_secs(5),
+                axum::body::to_bytes(body, 16 * 1024),
+            )
+            .await
+            {
+                Ok(Ok(bytes)) => bytes,
+                Ok(Err(_)) => return error(413, "body_too_large"),
+                Err(_) => return error(408, "body_timeout"),
+            };
+            let body = match serde_json::from_slice::<Value>(&bytes) {
+                Ok(v) if v.is_object() => v,
+                _ => return error(400, "body"),
+            };
+            let (user, session) = match self.identity(token).await {
+                Ok(Some(pair)) => pair,
+                Ok(None) => return error(401, "session_required"),
+                Err(_) => return unavailable(),
+            };
+            return work.handle(path, &body, user, session).await;
         }
         if method != Method::GET {
             return error(405, "method");
@@ -158,11 +200,12 @@ impl IdentityClient {
             return error(403, "origin");
         }
         if path == "/api/config" {
-            return reply(
-                200,
-                json!({"registrationEnabled":false,"environment":"neon-identity-qa","authEngine":"neon-session-check","workBackend":"not-connected"}),
-                vec![],
-            );
+            let mut config = json!({"registrationEnabled":false,"environment":"neon-identity-qa","authEngine":"neon-session-check","workBackend":"not-connected"});
+            if let Some(work) = &self.work {
+                config["workBackend"] = json!("neon-qa-configured");
+                config["organizationId"] = json!(work.org().to_string());
+            }
+            return reply(200, config, vec![]);
         }
         let Some(token) = session_cookie(headers) else {
             return error(401, "session_required");
