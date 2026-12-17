@@ -73,7 +73,10 @@ fn verified_session(value: &Value) -> Option<Uuid> {
     let session = value.get("session")?;
     let id = Uuid::parse_str(user.get("id")?.as_str()?).ok()?;
     let subject = Uuid::parse_str(session.get("userId")?.as_str()?).ok()?;
-    if id != subject
+    let session_id = Uuid::parse_str(session.get("id")?.as_str()?).ok()?;
+    if session_id.is_nil()
+        || id.is_nil()
+        || id != subject
         || !email_valid(user.get("email")?.as_str()?)
         || user.get("emailVerified")?.as_bool() != Some(true)
         || session.get("expiresAt")?.as_str()?.is_empty()
@@ -224,9 +227,12 @@ mod tests {
     fn only_matching_verified_session_identity() {
         let mut body = json!({
             "user":{"id":ID,"email":"qa@example.invalid","emailVerified":true},
-            "session":{"userId":ID,"expiresAt":"2026-12-18T00:00:00Z"}
+            "session":{"id":"30000000-0000-0000-0000-000000000001","userId":ID,"expiresAt":"2026-12-18T00:00:00Z"}
         });
         assert_eq!(verified_session(&body), Uuid::parse_str(ID).ok());
+        body["session"]["id"] = Value::Null;
+        assert!(verified_session(&body).is_none());
+        body["session"]["id"] = json!("30000000-0000-0000-0000-000000000001");
         body["user"]["emailVerified"] = json!(false);
         assert!(verified_session(&body).is_none());
         body["user"]["emailVerified"] = json!(true);

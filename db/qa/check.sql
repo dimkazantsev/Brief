@@ -99,3 +99,5 @@ end $$;
 \echo BRIEF PostgreSQL 17 QA passed
 
 \ir 034_neon_identity_test.sql
+
+\ir 035_neon_work_read_test.sql
