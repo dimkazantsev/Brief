@@ -1,7 +1,8 @@
 //! Isolated Neon session verification and optional private QA work transport.
 //! The real provider, not a decoded browser claim, determines session validity.
 use super::{
-    Response, email_valid, error, exact_origin, loopback_origin, neon_work, reply, unavailable,
+    Response, cookie, email_valid, error, exact_origin, loopback_origin, neon_work, reply,
+    unavailable,
 };
 use axum::{
     body::Body,
@@ -72,6 +73,22 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
         }
     }
     token
+}
+
+fn provider_session_cookie(headers: &HeaderMap) -> Option<&str> {
+    let mut session = None;
+    for line in headers.get_all(header::SET_COOKIE) {
+        let pair = line.to_str().ok()?.split(';').next()?;
+        if let Some((name, value)) = pair.split_once('=') {
+            if name.trim() == PROVIDER_COOKIE {
+                if session.is_some() || !cookie_value(value) {
+                    return None;
+                }
+                session = Some(value);
+            }
+        }
+    }
+    session
 }
 
 fn verified_session(value: &Value) -> Option<(Uuid, Uuid)> {
@@ -154,6 +171,87 @@ impl IdentityClient {
         Ok(verified_session(&value))
     }
 
+    async fn browser_auth(&self, path: &str, headers: &HeaderMap, body: Body) -> Response {
+        if !exact_origin(headers, &self.origin) || !super::json_type(headers) {
+            return error(403, "origin_or_type");
+        }
+        let mut endpoint = self.endpoint.clone();
+        endpoint.set_query(None);
+        let provider_origin = endpoint.origin().ascii_serialization();
+        if path == "/api/auth/logout" {
+            endpoint.set_path("/brief_rust04a_qa/auth/sign-out");
+            let revoked = match session_cookie(headers) {
+                Some(token) => self
+                    .client
+                    .post(endpoint)
+                    .header(header::ORIGIN, provider_origin)
+                    .header(header::COOKIE, format!("{PROVIDER_COOKIE}={token}"))
+                    .json(&json!({}))
+                    .send()
+                    .await
+                    .is_ok_and(|r| r.status().is_success() || r.status().as_u16() == 401),
+                None => true,
+            };
+            let clear = vec![cookie(SESSION, "", 0)];
+            return if revoked {
+                reply(200, json!({"authenticated": false}), clear)
+            } else {
+                reply(503, json!({"error":"auth_unavailable"}), clear)
+            };
+        }
+
+        let bytes =
+            match tokio::time::timeout(Duration::from_secs(5), axum::body::to_bytes(body, 2048))
+                .await
+            {
+                Ok(Ok(bytes)) => bytes,
+                Ok(Err(_)) => return error(413, "body_too_large"),
+                Err(_) => return error(408, "body_timeout"),
+            };
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            return error(400, "body");
+        };
+        let email = super::field(&value, "email").trim();
+        let password = super::field(&value, "password");
+        if !email_valid(email)
+            || password.is_empty()
+            || password.chars().count() > 128
+            || password.bytes().any(|b| b == 0)
+        {
+            return error(401, "invalid_credentials");
+        }
+
+        endpoint.set_path("/brief_rust04a_qa/auth/sign-in/email");
+        let Ok(response) = self
+            .client
+            .post(endpoint)
+            .header(header::ORIGIN, provider_origin)
+            .json(&json!({"email":email,"password":password,"rememberMe":false}))
+            .send()
+            .await
+        else {
+            return unavailable();
+        };
+        match response.status().as_u16() {
+            429 => return error(429, "try_later"),
+            400 | 401 | 403 | 422 => return error(401, "invalid_credentials"),
+            200 => {}
+            _ => return unavailable(),
+        }
+        let Some(token) = provider_session_cookie(response.headers()) else {
+            return unavailable();
+        };
+        match self.identity(token).await {
+            Ok(Some((id, _))) => reply(
+                200,
+                json!({"authenticated":true,"id":id.to_string()}),
+                vec![cookie(SESSION, token, 3600)],
+            ),
+            Ok(None) => error(401, "invalid_credentials"),
+            Err(()) => unavailable(),
+        }
+    }
+
     pub(super) async fn handle(
         &self,
         path: &str,
@@ -161,6 +259,12 @@ impl IdentityClient {
         headers: &HeaderMap,
         body: Body,
     ) -> Response {
+        if matches!(path, "/api/auth/login" | "/api/auth/logout") {
+            if method != Method::POST {
+                return error(405, "method");
+            }
+            return self.browser_auth(path, headers, body).await;
+        }
         if path != "/api/auth/session" && path != "/api/config" {
             let Some(work) = &self.work else {
                 return error(503, "neon_work_transport_disabled");
@@ -274,6 +378,51 @@ mod tests {
             assert!(!cookie_value(value));
         }
         assert!(!cookie_value(&"x".repeat(3801)));
+    }
+
+    #[tokio::test]
+    async fn browser_auth_rejects_wrong_method_and_origin_before_fetch() {
+        let client = IdentityClient::new(BASE, "https://127.0.0.1:8443").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ORIGIN, "https://attacker.invalid".parse().unwrap());
+        headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        for path in ["/api/auth/login", "/api/auth/logout"] {
+            let r = client
+                .handle(path, &Method::GET, &headers, Body::empty())
+                .await;
+            assert_eq!(r.status().as_u16(), 405);
+            let r = client
+                .handle(path, &Method::POST, &headers, Body::empty())
+                .await;
+            assert_eq!(r.status().as_u16(), 403);
+        }
+    }
+
+    #[test]
+    fn only_one_provider_session_cookie_is_reissued() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::SET_COOKIE,
+            "unrelated=secret; Path=/".parse().unwrap(),
+        );
+        assert!(provider_session_cookie(&headers).is_none());
+        headers.append(
+            header::SET_COOKIE,
+            "__Secure-neon-auth.session_token=opaque.signature%3D; Path=/; Secure; HttpOnly"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            provider_session_cookie(&headers),
+            Some("opaque.signature%3D")
+        );
+        headers.append(
+            header::SET_COOKIE,
+            "__Secure-neon-auth.session_token=other; Path=/"
+                .parse()
+                .unwrap(),
+        );
+        assert!(provider_session_cookie(&headers).is_none());
     }
 
     #[test]
