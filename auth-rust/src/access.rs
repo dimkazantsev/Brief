@@ -180,8 +180,7 @@ pub(super) async fn handle(
                 | "create_task_replay"
                 | "publish_calendar_event_v3"
                 | "publish_announcement_v3"
-        )
-            && field(&r.body, "code") == "40001"
+        ) && field(&r.body, "code") == "40001"
         {
             return error(409, "creation_conflict");
         }
