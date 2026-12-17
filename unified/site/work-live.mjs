@@ -127,7 +127,7 @@ function renderHome(){
 }
 function renderAnnouncements(){
  const list=announcementRows.map(r=>'<button class="news-item" data-action="announcement-detail" data-id="'+esc(r.id)+'"><span class="iconbox">'+I('flag')+'</span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(niceDate(r.created_at))+' · '+(r.acknowledged_at?'Ознакомление подтверждено':r.can_acknowledge?'Требуется ознакомление':'Просмотр')+'</small></span></button>').join('');
- root.innerHTML='<div class="page-head"><div><div class="eyebrow">УНИВЕРСИТЕТСКОЕ ПРОСТРАНСТВО</div><h1>Объявления</h1><p>Общие объявления и консультации.</p></div><div class="actions"><button class="ghost" data-route="home">Главная</button><button class="ghost" data-action="reload">Обновить</button>'+(canPublishEvent()?'<button class="btn" data-action="create-announcement">Новое объявление</button>':'')+'</div></div><section class="panel brief-news">'+(list||'<p class="empty">Нет объявлений.</p>')+'</section><div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(announcementRows.length===20?'<button class="ghost" data-action="next">Еще объявления</button>':'')+'</div>';
+ root.innerHTML='<div class="page-head"><div><div class="eyebrow">УНИВЕРСИТЕТСКОЕ ПРОСТРАНСТВО</div><h1>Объявления</h1><p>Общие и адресные объявления, консультации.</p></div><div class="actions"><button class="ghost" data-route="home">Главная</button><button class="ghost" data-action="reload">Обновить</button>'+(canPublishEvent()?'<button class="btn" data-action="create-announcement">Новое объявление</button>':'')+'</div></div><section class="panel brief-news">'+(list||'<p class="empty">Нет объявлений.</p>')+'</section><div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(announcementRows.length===20?'<button class="ghost" data-action="next">Еще объявления</button>':'')+'</div>';
 }
 function announcementDetail(r){
  showDialog(r.title,'<p class="small">'+esc(niceDate(r.created_at))+'</p>'+(r.event_start?'<p>Начало консультации: '+esc(niceDate(r.event_start))+'</p>':'')+'<p class="detail-text" style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(r.body)+'</p>'+(r.acknowledged_at?'<p class="pill">Ознакомление подтверждено</p><p class="small">'+esc(niceDate(r.acknowledged_at))+'</p>':r.can_acknowledge?'<button class="btn" data-action="acknowledge-announcement" data-id="'+esc(r.id)+'">Ознакомился</button>':''));
@@ -195,9 +195,9 @@ function createEvent(template=null){
 }
 async function load(){
  try{await loadPage()}catch(e){
-  if(active()&&[ 'home','projects','tasks' ].includes(route)&&![401,403].includes(e.status)){
-   rows=[];markRoute();
-   root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+({home:'Мой день',projects:'Проекты',tasks:'Поручения'}[route])+'</h1></div></div><section class="panel"><p role="alert">Не удалось загрузить данные. Повторите загрузку.</p><button class="ghost" data-action="reload">Повторить загрузку</button></section>';
+  if(active()&&available.has(route)&&![401,403].includes(e.status)){
+   rows=[];eventRows=[];lessonRows=[];announcementRows=[];markRoute();
+   root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+({home:'Мой день',projects:'Проекты',tasks:'Поручения',calendar:'Календарь',announcements:'Объявления'}[route])+'</h1></div></div><section class="panel"><p role="alert">Не удалось загрузить данные. Повторите загрузку.</p><button class="ghost" data-action="reload">Повторить загрузку</button></section>';
   }
   throw e;
  }

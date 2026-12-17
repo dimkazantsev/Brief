@@ -388,9 +388,12 @@ async function exercise(origin, provider) {
     check((await owner('work/create-event',eventBody)).result===eventId,'Event publication');
     const consultation={...eventBody,eventId:consultationId,kind:'consultation',title:'QA consultation'};
     check((await owner('work/create-event',consultation)).result===consultationId,'Consultation publication');
-    await owner('work/create-event',consultation,400);
+    const eventReplays=await Promise.all([1,2].map(()=>owner('work/create-event',consultation)));
+    check(eventReplays.every(x=>x.result===consultationId),'Consultation publication replay');
+    await owner('work/create-event',{...consultation,title:'Different consultation'},409);
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+consultationId+"' and action='event.publish';",'publish replay')==='1','Duplicate publication audit');
     await owner('work/create-event',{...eventBody,eventId:randomUUID(),end:stamp(due)},400);
-    await owner('work/create-event',{...consultation,eventId:eventId},400);
+    await owner('work/create-event',{...consultation,eventId:eventId},409);
     check(sql("select count(*) from brief.announcements where org_id='"+orgId+"' and id='"+eventId+"';",'rollback announcement')==='0','Failed event left announcement');
     check(sql("select count(*) from brief.events e join brief.announcements a on (a.org_id,a.id)=(e.org_id,e.announcement_id) where e.org_id='"+orgId+"' and e.id='"+consultationId+"';",'linked announcement')==='1','Consultation announcement missing');
     const events=(await student('work/events',range)).result;
@@ -462,7 +465,10 @@ async function exercise(origin, provider) {
     await owner('work/create-announcement',{...privateNotice,announcementId:badNoticeId,recipients:[randomUUID()]},400);
     check(sql("select count(*) from brief.announcements where org_id='"+orgId+"' and id='"+badNoticeId+"';",'bad recipients rollback')==='0','Invalid recipient published');
     await student('work/create-announcement',privateNotice,403);
-    await owner('work/create-announcement',privateNotice);
+    const noticeReplays=await Promise.all([1,2].map(()=>owner('work/create-announcement',privateNotice)));
+    check(noticeReplays.every(x=>x.result===privateId),'Addressed publication replay');
+    await owner('work/create-announcement',{...privateNotice,recipients:[studentId]},409);
+    check(sql("select count(*) from brief.announcement_recipients where org_id='"+orgId+"' and announcement_id='"+privateId+"';",'recipient replay')==='1','Duplicate or changed audience');
     check(!(await student('work/announcements',{orgId})).result.some(x=>x.id===privateId),'Targeted announcement leak');
     await student('work/announcements',{orgId,after:privateId},400);
     await student('work/acknowledge-announcement',{orgId,announcementId:privateId},403);
@@ -528,6 +534,9 @@ async function exercise(origin, provider) {
     await owner('work/cancel-event',{orgId,eventId:lifeId,version:1},409);
     const cancelled=(await owner('work/cancel-event',{orgId,eventId:lifeId,version:2})).result;
     check(cancelled.version===3&&cancelled.cancelled_at,'Cancellation');
+    check((await owner('work/create-event',life)).result===lifeId,'Original publication receipt survives cancellation');
+    check(sql("select count(*) from brief.events where org_id='"+orgId+"' and id='"+lifeId+"' and cancelled_at is not null and version=3;",'replay after cancel')==='1','Replay reopened cancelled event');
+    console.log('PASS publication replay, audience conflict and immutable receipt after cancellation');
     check((await owner('work/cancel-event',{orgId,eventId:lifeId,version:2})).result.cancelled_at===cancelled.cancelled_at,'Idempotent cancellation');
     await student('work/signup-event',{orgId,eventId:lifeId},400);
     await student('work/withdraw-event',{orgId,eventId:lifeId},400);
@@ -746,7 +755,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

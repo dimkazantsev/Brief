@@ -290,7 +290,7 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 }
             }
             (
-                "publish_announcement_v2",
+                "publish_announcement_v3",
                 json!({"o":org,"a":field(body,"announcementId"),"n":title,"descr":description,"recipients":recipients}),
             )
         }
@@ -369,7 +369,7 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 ));
             }
             (
-                "publish_calendar_event_v2",
+                "publish_calendar_event_v3",
                 json!({"o":org,"e":field(body,"eventId"),"k":kind,"n":title,"descr":description,"place":location,"starts":start,"ends":end,"places":capacity}),
             )
         }
@@ -524,7 +524,7 @@ mod tests {
     fn event_publication_has_bounded_fields() {
         let b = json!({"orgId":O,"eventId":A,"kind":"consultation","title":"QA event","start":"2026-12-17T10:00:00Z","end":"2026-12-17T11:00:00Z","description":"QA","location":"Room"});
         let (rpc, data) = payload("/api/work/create-event", &b).unwrap();
-        assert_eq!(rpc, "publish_calendar_event_v2");
+        assert_eq!(rpc, "publish_calendar_event_v3");
         assert!(data["places"].is_null());
         assert_eq!(data["k"], "consultation");
         let mut invalid = b.clone();
@@ -543,7 +543,7 @@ mod tests {
         let b =
             json!({"orgId":O,"announcementId":A,"title":"QA","description":"Notice","userId":B});
         let (rpc, data) = payload("/api/work/create-announcement", &b).unwrap();
-        assert_eq!(rpc, "publish_announcement_v2");
+        assert_eq!(rpc, "publish_announcement_v3");
         assert!(data["recipients"].is_null());
         assert_eq!(data["descr"], "Notice");
         let (rpc, data) = payload("/api/work/acknowledge-announcement", &b).unwrap();
