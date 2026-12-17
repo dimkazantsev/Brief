@@ -13,6 +13,8 @@ const MAX_RESPONSE: usize = 512 * 1024;
 const READ: &str = "select brief.neon_work_read($1::uuid,$2::uuid,$3::uuid,$4::text,$5::timestamptz,$6::timestamptz,$7::uuid,$8::integer)::text";
 const WRITE: &str =
     "select brief.neon_work_write($1::uuid,$2::uuid,$3::uuid,$4::text,$5::jsonb)::text";
+const EXTRA: &str =
+    "select brief.neon_work_extra($1::uuid,$2::uuid,$3::uuid,$4::text,$5::jsonb)::text";
 
 #[derive(Clone)]
 pub(super) struct WorkClient {
@@ -54,17 +56,29 @@ fn sql_endpoint(dsn: &str, auth: &Url) -> Result<Url, &'static str> {
     Url::parse(&format!("https://api.{suffix}/sql")).map_err(|_| "invalid SQL endpoint")
 }
 
-fn route(path: &str) -> Option<(&str, bool)> {
+fn route(path: &str) -> Option<(&str, &'static str)> {
     let route = path.strip_prefix("/api/work/")?;
     match route {
-        "calendar" | "timetable" | "events" | "announcements" => Some((route, false)),
+        "calendar" | "timetable" | "events" | "announcements" => Some((route, READ)),
         "create-event"
         | "change-event"
         | "cancel-event"
         | "signup-event"
         | "withdraw-event"
         | "create-announcement"
-        | "acknowledge-announcement" => Some((route, true)),
+        | "acknowledge-announcement" => Some((route, WRITE)),
+        "event-detail"
+        | "announcement-detail"
+        | "export-event"
+        | "event-participants"
+        | "event-templates"
+        | "save-event-template"
+        | "archive-event-template"
+        | "event-reminders"
+        | "set-reminder-preference"
+        | "acknowledge-reminder"
+        | "get-timezone"
+        | "set-timezone" => Some((route, EXTRA)),
         _ => None,
     }
 }
@@ -74,12 +88,12 @@ pub(super) fn supported(path: &str) -> bool {
 }
 
 fn query(path: &str, body: &Value, user: Uuid, session: Uuid, org: Uuid) -> Option<Value> {
-    let (route, write) = route(path)?;
+    let (route, statement) = route(path)?;
     if body.get("orgId")?.as_str()? != org.to_string() || user.is_nil() || session.is_nil() {
         return None;
     }
     let (rpc, mut data) = projects::payload(path, body)?;
-    if write {
+    if statement != READ {
         // Never allow the legacy unversioned signup/withdraw fallback.
         if matches!(route, "signup-event" | "withdraw-event") && rpc != "event_signup_versioned" {
             return None;
@@ -90,7 +104,7 @@ fn query(path: &str, body: &Value, user: Uuid, session: Uuid, org: Uuid) -> Opti
             return None;
         }
         Some(
-            json!({"query":WRITE,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}),
+            json!({"query":statement,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}),
         )
     } else {
         Some(
@@ -213,6 +227,12 @@ impl WorkClient {
             return denied(path, status, value["code"].as_str().unwrap_or(""));
         }
         match result(&value) {
+            Some(data) if path == "/api/work/export-event" => {
+                match projects::calendar_export(&data) {
+                    Some(export) => reply(200, json!({"result":export}), vec![]),
+                    None => unavailable(),
+                }
+            }
             Some(data) => reply(200, json!({"result":data}), vec![]),
             None => unavailable(),
         }
@@ -280,6 +300,24 @@ mod tests {
         let payload: Value = serde_json::from_str(write["params"][4].as_str().unwrap()).unwrap();
         assert_eq!(payload["expected"], 1);
         assert!(payload.get("o").is_none());
+    }
+
+    #[test]
+    fn extra_routes_use_private_parameterized_query() {
+        let u = Uuid::from_u128(1);
+        let s = Uuid::from_u128(2);
+        let o = Uuid::from_u128(3);
+        let body = json!({"orgId":o.to_string(),"eventId":u.to_string(),"sessionId":"forged"});
+        for path in ["/api/work/event-detail", "/api/work/export-event", "/api/work/event-participants"] {
+            let q = query(path, &body, u, s, o).unwrap();
+            assert_eq!(q["query"], EXTRA);
+            assert_eq!(q["params"][1], s.to_string());
+            let payload: Value = serde_json::from_str(q["params"][4].as_str().unwrap()).unwrap();
+            assert_eq!(payload["e"], u.to_string());
+            assert!(payload.get("sessionId").is_none());
+        }
+        assert!(query("/api/work/set-timezone", &body, u, s, o).is_none());
+        assert!(!supported("/api/work/preview-timetable"));
     }
 
     #[test]
