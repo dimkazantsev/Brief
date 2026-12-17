@@ -529,6 +529,9 @@ async function exercise(origin, provider) {
     await owner('work/change-event',{...change,capacity:0},400);
     const changed=(await owner('work/change-event',change)).result;
     check(changed.version===2,'Event version');
+    await student('work/withdraw-event',{orgId,eventId:lifeId,version:1},409);
+    await student('work/signup-event',{orgId,eventId:lifeId,version:1},409);
+    check((await student('work/signup-event',{orgId,eventId:lifeId,version:2})).result.registered,'Current version replay');
     const fresh=(await student('work/event-detail',{orgId,eventId:lifeId})).result;
     check(fresh.length===1&&fresh[0].version===2&&fresh[0].title===change.title&&fresh[0].registered,'Fresh event point read');
     await student('work/set-reminder-preference',{orgId,minutes:15});
@@ -574,7 +577,10 @@ async function exercise(origin, provider) {
     await owner('work/create-event',reminderEvent);
     check((await student('work/event-reminders',{orgId})).result.minutes===60,'Reminder default');
     check(!(await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===reminderId),'No signup no reminder');
-    await student('work/signup-event',{orgId,eventId:reminderId});
+    await ui.student.openWork('Мой день');
+    await ui.student.workSignupExport(reminderId,reminderEvent.title,reminderEvent.start);
+    await ui.student.returnRegistration();
+    check((await student('work/event-detail',{orgId,eventId:reminderId})).result[0].registered,'Browser signup persisted');
     await student('work/set-reminder-preference',{orgId,minutes:16},400);
     await student('work/set-reminder-preference',{orgId,minutes:0,userId:ownerId});
     check((await student('work/event-reminders',{orgId})).result.items.length===0,'Reminders disabled');
@@ -778,7 +784,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

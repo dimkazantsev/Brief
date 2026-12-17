@@ -1,7 +1,7 @@
 // Linux CI only. Each WebDriver session has its own disposable Chrome profile.
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
-import {readFileSync} from 'node:fs';
+import {readFileSync, mkdirSync, existsSync} from 'node:fs';
 import {join} from 'node:path';
 
 const pages = new Map([
@@ -201,6 +201,43 @@ export async function browsers({dir, origin, port, running, check}) {
         await element("//div[contains(@class,'week-mobile')]//button[@data-action='detail'][.//strong[.='"+title+"']]",'personal deadline');
         check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth<=innerWidth+1',args:[]},'calendar width'),'Calendar overflow');
         await workNav('tasks');
+      },
+      async workSignupExport(id,title,start) {
+        await workNav('calendar');
+        const dayInfo=await run('/execute/sync',{script:"const d=new Date(arguments[0]),n=new Date();const monday=x=>{const a=new Date(x);a.setHours(0,0,0,0);a.setDate(a.getDate()-(a.getDay()+6)%7);return +a};return {day:(d.getDay()+6)%7,next:monday(d)>monday(n)}",args:[start]},'event calendar day');
+        if(dayInfo.next){
+          await run(await element("//button[@data-action='week' and @data-offset='1']",'next week')+'/click',{},'next week');
+          await workReady();
+        }
+        await run(await element("//div[contains(@class,'mobile-days')]//button[@data-day='"+dayInfo.day+"']",'event date')+'/click',{},'event date');
+        await workReady();
+        const target=await element("//div[contains(@class,'week-mobile')]//button[@data-action='event-detail' and @data-id='"+id+"']",'signup card');
+        await run('/execute/sync',{script:"[...document.querySelectorAll('.week-mobile button[data-action=event-detail]')].find(b=>b.dataset.id===arguments[0]).scrollIntoView({block:'center',inline:'nearest'})",args:[id]},'center signup card');
+        await run(target+'/click',{},'open signup card');
+        await workReady();
+        await button('Записаться');
+        await workReady();
+        await see('Вы записаны');
+        const downloadDir=join(dir,'calendar-download');
+        mkdirSync(downloadDir,{recursive:true});
+        await run('/goog/cdp/execute',{cmd:'Browser.setDownloadBehavior',params:{behavior:'allow',downloadPath:downloadDir}},'calendar download location');
+        await button('В личный календарь (.ics)');
+        await workReady();
+        const file=join(downloadDir,'brief-event.ics');
+        for(let i=0;i<50&&!existsSync(file);i++)await delay(100);
+        check(existsSync(file),'Calendar download missing');
+        const content=readFileSync(file,'utf8');
+        check(content.includes('BEGIN:VCALENDAR\r\n')&&content.includes('SUMMARY:'+title+'\r\n')&&content.includes('DTSTART:'+start.replace(/[-:]/g,'')+'\r\n')&&content.includes('TRIGGER:-PT60M\r\n')&&!content.includes('ATTENDEE:'),'Downloaded calendar bytes');
+        await button('Отменить запись');
+        await workReady();
+        await button('Подтвердить отмену записи');
+        await workReady();
+        await button('Записаться');
+        await workReady();
+        await see('Вы записаны');
+        await button('Закрыть');
+        await workReady();
+        console.log('PASS browser versioned signup, actual ICS download, withdrawal and re-registration');
       },
       async workReminder(title,id) {
         await workNav('home');

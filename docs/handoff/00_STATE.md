@@ -1,6 +1,14 @@
 # 00. Фактическое состояние БРИФ
 
 
+## QA 0.9.21 / подтверждено
+SHA 92beca46adb8a016ebe155cd8909a7294dc2cfdf; [Rust/Chrome](https://github.com/dimkazantsev/Brief/actions/runs/50039659195), [Check](https://github.com/dimkazantsev/Brief/actions/runs/50039659217), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/50039659188) success. Персональный экспорт, UTC, VALARM и отказ после отмены PASS. Vercel READY https://brief-2hogj2cis-richard-alabama-3123.vercel.app/, точный SHA, HTML/CSS/WASM/config HTTP 200, release 0.9.21, registrationEnabled=false.
+
+## Кандидат 0.9.22 / запись по актуальной версии
+Миграция 028: проверка версии события под той же транзакционной блокировкой, что запись и отказ. Устаревшая карточка получает 409 без изменения записи; интерфейс обновляет неделю и просит проверить условия. Старый контракт без версии сохранен для совместимости, подключенный UI передает версию. Добавлены отрицательные тесты изменения события и реальный браузерный сценарий регистрации, скачивания ICS с проверкой фактических байтов, отказа и повторной записи. CSS неизменен. CI обязателен. Официальный раздел АлтГУ индексируется поиском, но запросы страницы и известной страницы группы недоступны; автоматический импорт не подтвержден. Внешняя автоматическая доставка не реализована; ICS остается ручным экспортом. Не затрагивать другие этапы и production.
+
+
+
 ## QA 0.9.20 / подтверждено
 SHA 162deb832060392b8f6ffb27d5871ad3ae98cda9; [Rust/Chrome](https://github.com/dimkazantsev/Brief/actions/runs/50038334828), [Check](https://github.com/dimkazantsev/Brief/actions/runs/50038334732), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/50038334718) success. Точечные чтения, видимость адресатов, версия, сетевой отказ и повтор PASS. Геометрия календаря и объявлений 320/393/768/1024/1440 PASS. Четыре реальных снимка Chrome (393/1440 для обоих разделов) осмотрены: видимых перекрытий и обрезания текста нет. Vercel READY https://brief-jaqc7tunf-richard-alabama-3123.vercel.app/, точный SHA, HTML/CSS/WASM/config HTTP 200, release 0.9.20, регистрация выключена.
 

@@ -313,6 +313,10 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             "acknowledge_announcement",
             json!({"o":org,"a":field(body,"announcementId")}),
         ),
+        "withdraw-event" if uuid(field(body, "eventId")) && body.get("version").is_some() => (
+            "event_signup_versioned",
+            json!({"o":org,"e":field(body,"eventId"),"expected":version(body,"version")?,"withdraw":true}),
+        ),
         "withdraw-event" if uuid(field(body, "eventId")) => (
             "withdraw_calendar_signup",
             json!({"o":org,"e":field(body,"eventId")}),
@@ -320,6 +324,10 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
         "event-participants" if uuid(field(body, "eventId")) && cursor(body) => (
             "event_participant_page",
             json!({"o":org,"e":field(body,"eventId"),"after_id":body["after"],"page_size":bounded_page(body,20)?}),
+        ),
+        "signup-event" if uuid(field(body, "eventId")) && body.get("version").is_some() => (
+            "event_signup_versioned",
+            json!({"o":org,"e":field(body,"eventId"),"expected":version(body,"version")?,"withdraw":false}),
         ),
         "signup-event" if uuid(field(body, "eventId")) => (
             "signup_calendar_event",
@@ -688,6 +696,19 @@ mod tests {
         assert_eq!(rpc, "import_group_timetable");
         b["entries"] = json!([]);
         assert!(payload("/api/work/import-timetable", &b).is_none());
+    }
+    #[test]
+    fn versioned_signup_routes_validate_version() {
+        let mut b = json!({"orgId":O,"eventId":A,"version":2,"userId":B});
+        let (rpc, data) = payload("/api/work/signup-event", &b).unwrap();
+        assert_eq!(rpc, "event_signup_versioned");
+        assert_eq!(data, json!({"o":O,"e":A,"expected":2,"withdraw":false}));
+        let (_, data) = payload("/api/work/withdraw-event", &b).unwrap();
+        assert_eq!(data["withdraw"], true);
+        b["version"] = json!(0);
+        assert!(payload("/api/work/signup-event", &b).is_none());
+        b["version"] = Value::Null;
+        assert!(payload("/api/work/withdraw-event", &b).is_none());
     }
     #[test]
     fn calendar_export_escapes_and_folds() {

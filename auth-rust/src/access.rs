@@ -184,7 +184,9 @@ pub(super) async fn handle(
         {
             return error(409, "creation_conflict");
         }
-        if rpc == "signup_calendar_event" && field(&r.body, "code") == "23514" {
+        if matches!(rpc, "signup_calendar_event" | "event_signup_versioned")
+            && field(&r.body, "code") == "23514"
+        {
             return error(409, "event_full");
         }
         if matches!(
@@ -195,6 +197,7 @@ pub(super) async fn handle(
                 | "cancel_calendar_event"
                 | "save_event_template"
                 | "acknowledge_event_reminder"
+                | "event_signup_versioned"
         ) && field(&r.body, "code") == "40001"
         {
             return error(409, "stale_version");
