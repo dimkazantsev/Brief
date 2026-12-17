@@ -103,3 +103,5 @@ end $$;
 \ir 035_neon_work_read_test.sql
 
 \ir 036_neon_work_write_test.sql
+
+\ir 037_neon_runtime_test.sql
