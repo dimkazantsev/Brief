@@ -16,8 +16,8 @@ use uuid::Uuid;
 
 mod access;
 mod projects;
-mod reminder_delivery;
 mod public_qa;
+mod reminder_delivery;
 
 const ACCESS: &str = "__Host-brief_access";
 const REFRESH: &str = "__Host-brief_refresh";
