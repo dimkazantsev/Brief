@@ -21,6 +21,7 @@ const orgId = randomUUID();
 const running = [], listeners = [];
 const mail = [];
 let timetableSourceStatus = 200;
+let timetableSourceExtra = '';
 let timetableRequests = 0;
 const syntheticCalendar = [
   'BEGIN:VCALENDAR','PRODID:-//Altai State University//Timetable Calendar//RU',
@@ -146,7 +147,7 @@ function gateway(authPort, restPort) {
       timetableRequests++;
       if(req.headers.authorization||req.headers.apikey||req.headers.cookie)return res.writeHead(403).end();
       if(timetableSourceStatus!==200)return res.writeHead(timetableSourceStatus,{'content-type':'text/html'}).end('404 Not Found');
-      return res.writeHead(200,{'content-type':'text/calendar; charset=utf-8'}).end(syntheticCalendar);
+      return res.writeHead(200,{'content-type':'text/calendar; charset=utf-8'}).end(syntheticCalendar.replace('END:VCALENDAR',timetableSourceExtra+'END:VCALENDAR'));
     }
     const auth = req.url.startsWith('/auth/v1/');
     if (!auth && !req.url.startsWith('/rest/v1/rpc/')) return res.writeHead(404).end();
@@ -680,6 +681,9 @@ async function exercise(origin, provider) {
     await owner('work/import-timetable',{...timetable,week:'2026-12-15'},400);
     check(/^[0-9a-f]{64}$/.test(preview.revision)&&preview.previousCount===0,'Missing timetable revision');
     check(preview.diff.added===1&&preview.diff.removed===0&&preview.diff.retained===0,'Initial preview diff');
+    await student('work/refresh-timetable',{...previewRequest,confirmed:true},403);
+    await owner('work/refresh-timetable',previewRequest,400);
+    check((await owner('work/refresh-timetable',{...previewRequest,confirmed:true})).result.status==='requires_review','No automatic initial import');
     await student('work/import-timetable',{...timetable,confirmed:true,expectedRevision:preview.revision},403);
     await owner('work/import-timetable',{...timetable,expectedRevision:preview.revision},400);
     check((await owner('work/import-timetable',{...timetable,entries:preview.entries,confirmed:true,expectedRevision:preview.revision})).result.activated===1,'Timetable imported from preview');
@@ -695,6 +699,26 @@ async function exercise(origin, provider) {
     const currentPreview=(await owner('work/preview-timetable',previewRequest)).result;
     check(currentPreview.previousCount===1&&currentPreview.revision!==preview.revision,'Revision did not advance');
     check(currentPreview.diff.added===0&&currentPreview.diff.removed===0&&currentPreview.diff.retained===1,'Unchanged preview diff');
+    const refreshRequest={...previewRequest,confirmed:true};
+    check((await owner('work/refresh-timetable',refreshRequest)).result.status==='unchanged','No duplicate on safe refresh');
+    const extraEvent=(start,end)=>[
+      'BEGIN:VEVENT','DTSTART;TZID=Asia/Krasnoyarsk:20261214T'+start,
+      'DTEND;TZID=Asia/Krasnoyarsk:20261214T'+end,'UID:QA-2',
+      'LOCATION:QA room','STATUS:CONFIRMED','SUMMARY:QA extra lesson','END:VEVENT',''
+    ].join('\r\n');
+    timetableSourceExtra=extraEvent('093000','100000');
+    check((await owner('work/refresh-timetable',refreshRequest)).result.status==='requires_review','Overlap must be reviewed');
+    timetableSourceExtra=extraEvent('120000','133000');
+    const additive=(await owner('work/refresh-timetable',refreshRequest)).result;
+    check(additive.status==='updated'&&additive.activated===1&&additive.retired===0,'Safe additive refresh');
+    check((await owner('work/refresh-timetable',refreshRequest)).result.status==='unchanged','Additive replay');
+    timetableSourceExtra='';
+    check((await owner('work/refresh-timetable',refreshRequest)).result.status==='requires_review','Missing lesson cannot be retired automatically');
+    check((await student('work/timetable',trange)).result.length===2,'Safe refresh preserves missing lesson');
+    const reviewAfterAdd=(await owner('work/preview-timetable',previewRequest)).result;
+    check(reviewAfterAdd.diff.removed===1,'Removal visible in preview');
+    check((await owner('work/import-timetable',{...timetable,confirmed:true,expectedRevision:reviewAfterAdd.revision})).result.retired===1,'Moderator can review removal');
+    console.log('PASS safe source refresh, no initial import, overlap denial, additive replay and deletion protection');
     const replacement=(await owner('work/import-timetable',{...corrected,confirmed:true,expectedRevision:currentPreview.revision})).result;
     await owner('work/import-timetable',{...timetable,confirmed:true,expectedRevision:currentPreview.revision},409);
     check(replacement.activated===1&&replacement.retired===1,'Atomic weekly replacement');
@@ -841,7 +865,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup', '029_reviewed_timetable_revision', '030_timetable_preview_diff']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup', '029_reviewed_timetable_revision', '030_timetable_preview_diff', '031_safe_timetable_refresh']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

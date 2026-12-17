@@ -272,7 +272,45 @@ async fn reviewed_preview(
     reply(200, json!({"result":data}), vec![])
 }
 
-pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> Response {
+async fn safe_refresh(provider: &Provider, data: Value, token: &str) -> Response {
+    let r = match provider
+        .post(
+            "/rest/v1/rpc/refresh_group_timetable_additive",
+            json!({"o":provider.org.to_string(),"g":data["group"],"w":data["week"],"entries":data["entries"]}),
+            Some(token),
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return unavailable(),
+    };
+    if !r.ok() {
+        return if r.status == 403 || field(&r.body, "code") == "42501" {
+            error(403, "operation_denied")
+        } else {
+            unavailable()
+        };
+    }
+    if !matches!(
+        field(&r.body, "status"),
+        "requires_review" | "unchanged" | "updated"
+    ) || r.body["retired"].as_u64() != Some(0)
+        || r.body["activated"].as_u64().is_none()
+    {
+        return unavailable();
+    }
+    reply(200, json!({"result":r.body}), vec![])
+}
+
+pub(crate) async fn preview(
+    provider: &Provider,
+    body: &Value,
+    token: &str,
+    refresh: bool,
+) -> Response {
+    if refresh && body.get("confirmed") != Some(&Value::Bool(true)) {
+        return error(400, "invalid_payload");
+    }
     let group = field(body, "group").trim();
     let week = field(body, "week");
     let Some(url) = export_url(field(body, "source")) else {
@@ -307,8 +345,10 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
         .lock()
         .ok()
         .and_then(|cache| cache.as_ref()?.lookup(&url, group, week, Instant::now()));
-    if let Some(data) = cached {
-        return reviewed_preview(provider, data, group, week, token).await;
+    if !refresh {
+        if let Some(data) = cached {
+            return reviewed_preview(provider, data, group, week, token).await;
+        }
     }
     let Ok(_permit) = FETCH_PERMIT.try_acquire() else {
         return error(429, "try_later");
@@ -324,7 +364,11 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
     let Some(data) = preview_rows(&raw, group, week) else {
         return error(422, "timetable_source_invalid");
     };
-    reviewed_preview(provider, data, group, week, token).await
+    if refresh {
+        safe_refresh(provider, data, token).await
+    } else {
+        reviewed_preview(provider, data, group, week, token).await
+    }
 }
 
 #[cfg(test)]

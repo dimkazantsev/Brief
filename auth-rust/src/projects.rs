@@ -27,6 +27,7 @@ const ROUTES: &[&str] = &[
     "timetable",
     "import-timetable",
     "preview-timetable",
+    "refresh-timetable",
     "get-timezone",
     "set-timezone",
     "events",

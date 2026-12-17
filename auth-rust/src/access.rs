@@ -157,8 +157,17 @@ pub(super) async fn handle(
     if field(body, "orgId") != provider.org.to_string() {
         return error(403, "organization_scope");
     }
-    if path == "/api/work/preview-timetable" {
-        return super::projects::timetable_source::preview(provider, body, token).await;
+    if matches!(
+        path,
+        "/api/work/preview-timetable" | "/api/work/refresh-timetable"
+    ) {
+        return super::projects::timetable_source::preview(
+            provider,
+            body,
+            token,
+            path == "/api/work/refresh-timetable",
+        )
+        .await;
     }
     let mapped = if super::projects::known_route(path) {
         super::projects::payload(path, body)
