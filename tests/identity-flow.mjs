@@ -209,6 +209,38 @@ async function exercise(origin, provider) {
   const invitation = await owner('access/invite', {orgId, role: 'student'});
   const invite = new URLSearchParams(new URL(invitation.link).hash.slice(1)).get('invite');
   check(invite?.length === 64, 'Invalid invitation');
+  check(invitation.link.startsWith(origin+'/registration.html#invite=') && !new URL(invitation.link).search,'Invite URL not confined to fragment');
+  check(invitation.qr.startsWith('<svg xmlns=') && invitation.qr.includes('shape-rendering="crispEdges"') && !invitation.qr.includes(invite),'Invalid QR response');
+  if(process.env.BRIEF_RUST_AUTH_BIN) {
+    // Actual decoder in the disposable CI environment, not merely SVG shape validation.
+    const match=invitation.qr.match(/viewBox="0 0 (\d+) (\d+)"/);
+    const n=Number(match?.[1]);
+    check(n>=29 && n<=185 && n===Number(match?.[2]),'QR viewbox');
+    const scale=4, size=n*scale, pixels=Buffer.alloc(size*size,255);
+    for(const m of invitation.qr.matchAll(/M(\d+) (\d+)h1v1h-1z/g)) {
+      const x=Number(m[1]),y=Number(m[2]);
+      check(x>=4&&y>=4&&x<n-4&&y<n-4,'QR quiet zone');
+      for(let dy=0;dy<scale;dy++) pixels.fill(0,(y*scale+dy)*size+x*scale,(y*scale+dy)*size+(x+1)*scale);
+    }
+    const raster=Buffer.concat([Buffer.from('P5\n'+size+' '+size+'\n255\n'),pixels]);
+    const decoded=spawnSync('zbarimg',['--quiet','--raw','-'],{input:raster,encoding:'utf8',timeout:5000});
+    check(decoded.status===0&&decoded.stdout.trim()===invitation.link,'QR decode failed');
+    console.log('PASS invitation QR decodes to exact fragment URL');
+    await owner('access/context',{orgId:randomUUID()},403);
+    await owner('access/members',{orgId,pageSize:101},400);
+    await owner('access/members',{orgId,after:'invalid'},400);
+    await owner('access/invite',{orgId,role:'owner'},400);
+    await owner('access/arbitrary',{orgId},404);
+    const disposable=await owner('access/invite',{orgId,role:'external'});
+    check(disposable.link.includes('#invite='),'External invite missing');
+    const rows=(await owner('access/invites',{orgId,pageSize:100})).result;
+    const external=rows.find(x=>x.intended_role==='external'&&x.status==='active');
+    check(external,'External invite directory missing');
+    check((await owner('access/revoke-invite',{orgId,inviteId:external.id})).result===true,'Revoke failed');
+    check((await owner('access/revoke-invite',{orgId,inviteId:external.id})).result===false,'Revoke repeated');
+    check((await owner('access/invites',{orgId,pageSize:100})).result.some(x=>x.id===external.id&&x.status==='revoked'),'Revoked status missing');
+    console.log('PASS Rust access scope, invalid payloads, invitation directory and revocation');
+  }
   const ui = await browsers({dir, origin, port: await availablePort(), running, check});
   await ui.owner.login(ownerLogin);
   await ui.student.login(studentLogin, '#invite=' + invite);
@@ -220,6 +252,25 @@ async function exercise(origin, provider) {
   await ui.owner.approve();
   await ui.student.reload('Допущен');
   check((await context()).state === 'active', 'Active expected');
+  if(process.env.BRIEF_RUST_AUTH_BIN) {
+    const directionId=randomUUID();
+    sql("insert into brief.directions(id,org_id,name) values ('"+directionId+"','"+orgId+"','QA Direction');",'direction fixture');
+    await student('access/appoint-leader',{orgId,userId:studentId,directionId},403);
+    await student('access/appoint-moderator',{orgId,userId:studentId},403);
+    await student('access/invite',{orgId,role:'external'},403);
+    await owner('access/appoint-leader',{orgId,userId:studentId,directionId});
+    check((await context()).role==='leader','Leader role missing');
+    await owner('access/restrict',{orgId,userId:studentId,state:'suspended'});
+    check((await context()).state==='suspended','Suspension missing');
+    await student('access/invite',{orgId,role:'student'},403);
+    // Separate synthetic DB fixture for moderator path after leader restriction.
+    sql("update brief.members set state='active' where org_id='"+orgId+"' and user_id='"+studentId+"';",'restore synthetic fixture');
+    await owner('access/appoint-moderator',{orgId,userId:studentId});
+    check((await context()).role==='moderator','Moderator role missing');
+    check((await student('access/members',{orgId,pageSize:1})).result.length===1,'Moderator page missing');
+    await student('access/restrict',{orgId,userId:studentId,state:'graduated'},403);
+    console.log('PASS role transitions, scope, forbidden self-promotion and moderator pagination');
+  }
   await student('auth/refresh', {});
   check((await student('auth/session')).id === studentId, 'Refresh changed the identity');
   await owner('access/restrict', {orgId, userId: studentId, state: 'graduated'});
@@ -277,7 +328,8 @@ async function run() {
   let handler;
   let rustPort = null;
   const api = createApiServer(req => handler(req), listener => httpsServer(tls, localUI((req,res) => {
-    if (!rustPort || !req.url.startsWith('/api/auth/')) return listener(req,res);
+    if (!process.env.BRIEF_RUST_AUTH_BIN) return listener(req,res);
+    if (!rustPort) return res.writeHead(503).end();
     const upstream = request({host,port:rustPort,path:req.url,method:req.method,headers:req.headers,timeout:30000}, reply => {
       res.writeHead(reply.statusCode,reply.headers);
       reply.pipe(res);
@@ -311,7 +363,7 @@ async function run() {
     PGRST_JWT_SECRET: signingKey, PGRST_JWT_AUD: 'authenticated',
     PGRST_SERVER_HOST: host, PGRST_SERVER_PORT: String(restPort),
   }, restPort, '/');
-  handler = createAccessHandler({supabaseUrl: provider, publicKey: 'local-gateway', origin, organizationId: orgId});
+  if (!process.env.BRIEF_RUST_AUTH_BIN) handler = createAccessHandler({supabaseUrl: provider, publicKey: 'local-gateway', origin, organizationId: orgId});
   if (process.env.BRIEF_RUST_AUTH_BIN) {
     copyFileSync(process.env.BRIEF_RUST_AUTH_BIN,join(dir,'brief-auth'));
     chmodSync(join(dir,'brief-auth'),0o700);
@@ -333,6 +385,7 @@ async function run() {
     check((await post('/api/auth/refresh','{}',headers)).status===401,'Rust missing refresh');
     check((await post('/api/auth/unknown','{}',headers)).status===404,'Rust unknown route');
     check((await fetch(base+'/api/auth/session')).status===401,'Rust missing session');
+    check((await post('/api/access/context',JSON.stringify({orgId}),headers)).status===401,'Rust missing access session');
     console.log('PASS Rust HTTP adapter selected, cross-origin, media, bounded body, unknown route and no session denied');
   }
   await exercise(origin, provider);

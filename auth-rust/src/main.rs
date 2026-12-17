@@ -14,6 +14,8 @@ use std::{env, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+mod access;
+
 const ACCESS: &str = "__Host-brief_access";
 const REFRESH: &str = "__Host-brief_refresh";
 const MAX_BODY: usize = 16 * 1024;
@@ -226,6 +228,9 @@ impl Provider {
             .client
             .request(method, url)
             .header("apikey", &self.public_key);
+        if path.starts_with("/rest/v1/rpc/") {
+            request = request.header("Content-Profile", "brief");
+        }
         if let Some(token) = token {
             if !token_valid(token) {
                 return Err(());
@@ -368,7 +373,7 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
             | "/api/auth/logout"
             | "/api/auth/recovery"
             | "/api/auth/reset"
-    ) {
+    ) && !access::known_route(&path) {
         return error(404, "not_found");
     }
     let Some(_permit) = app.permits.try_acquire().ok() else {
@@ -390,6 +395,9 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     let password = field(&body, "password");
     let token = read_cookie(&headers, ACCESS);
     let refresh = read_cookie(&headers, REFRESH);
+    if access::known_route(&path) {
+        return access::handle(provider, &path, &body, token.as_deref()).await;
+    }
     match path.as_str() {
         "/api/auth/signup" => {
             if !email_valid(&email) || !password_ok(password, &email) {
