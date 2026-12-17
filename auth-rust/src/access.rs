@@ -174,6 +174,9 @@ pub(super) async fn handle(
         Err(_) => return unavailable(),
     };
     if !r.ok() {
+        if rpc == "signup_calendar_event" && field(&r.body, "code") == "23514" {
+            return error(409, "event_full");
+        }
         if matches!(rpc, "task_action" | "submit_result") && field(&r.body, "code") == "40001" {
             return error(409, "stale_version");
         }

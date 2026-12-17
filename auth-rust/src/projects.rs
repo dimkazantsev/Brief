@@ -22,6 +22,7 @@ const ROUTES: &[&str] = &[
     "calendar",
     "events",
     "create-event",
+    "signup-event",
 ];
 
 pub(super) fn known_route(path: &str) -> bool {
@@ -160,11 +161,19 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 return None;
             }
             (
-                "published_event_page",
+                "published_event_page_v2",
                 json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
             )
         }
+        "signup-event" if uuid(field(body, "eventId")) => (
+            "signup_calendar_event",
+            json!({"o":org,"e":field(body,"eventId")}),
+        ),
         "create-event" if uuid(field(body, "eventId")) && text(title, 2, 150) => {
+            let capacity = match body.get("capacity") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().filter(|n| (1..=2_147_483_647).contains(n))?),
+            };
             let kind = field(body, "kind");
             let start = field(body, "start");
             let end = field(body, "end");
@@ -180,8 +189,8 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 return None;
             }
             (
-                "publish_calendar_event",
-                json!({"o":org,"e":field(body,"eventId"),"k":kind,"n":title,"descr":description,"place":location,"starts":start,"ends":end}),
+                "publish_calendar_event_v2",
+                json!({"o":org,"e":field(body,"eventId"),"k":kind,"n":title,"descr":description,"place":location,"starts":start,"ends":end,"places":capacity}),
             )
         }
         "history" if uuid(task) && cursor(body) => (
@@ -322,7 +331,8 @@ mod tests {
     fn event_publication_has_bounded_fields() {
         let b = json!({"orgId":O,"eventId":A,"kind":"consultation","title":"QA event","start":"2026-12-17T10:00:00Z","end":"2026-12-17T11:00:00Z","description":"QA","location":"Room"});
         let (rpc, data) = payload("/api/work/create-event", &b).unwrap();
-        assert_eq!(rpc, "publish_calendar_event");
+        assert_eq!(rpc, "publish_calendar_event_v2");
+        assert!(data["places"].is_null());
         assert_eq!(data["k"], "consultation");
         let mut invalid = b.clone();
         invalid["kind"] = json!("lesson");
@@ -334,6 +344,14 @@ mod tests {
         invalid["description"] = json!("x".repeat(1001));
         assert!(payload("/api/work/create-event", &invalid).is_none());
         assert!(payload("/api/work/events", &json!({"orgId":O,"start":"2026-12-14T00:00:00Z","end":"2026-12-21T00:00:00Z","pageSize":21})).is_none());
+    }
+    #[test]
+    fn signup_uses_only_session_identity() {
+        let b = json!({"orgId":O,"eventId":A,"userId":B});
+        let (rpc, data) = payload("/api/work/signup-event", &b).unwrap();
+        assert_eq!(rpc, "signup_calendar_event");
+        assert_eq!(data, json!({"o":O,"e":A}));
+        assert!(payload("/api/work/signup-event", &json!({"orgId":O})).is_none());
     }
     #[test]
     fn calendar_range_is_explicit_and_bounded() {

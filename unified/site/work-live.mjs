@@ -33,7 +33,7 @@ function fail(e){
    rows=[];eventRows=[];eventCursor=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
- }else notice(e.status===409?'Поручение изменено другим участником. Обновите данные перед новым действием.':'Операция не подтверждена сервером. Обновите данные перед повтором.');
+ }else notice(e.status===409?(route==='calendar'?'Места закончились. Обновите календарь.':'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
 }
 function showDialog(title,body){
  modal.innerHTML='<div class="modal-head"><h2 id="modal-title">'+esc(title)+'</h2><button class="ghost" type="button" data-action="close">Закрыть</button></div><div class="modal-body">'+body+'</div>';
@@ -104,11 +104,11 @@ function renderHome(){
  <div class="home-main"><section class="panel day-tasks"><div class="panel-head"><h2>Мои поручения</h2><button class="text-btn" data-route="tasks">Все задачи</button></div>${rows.map(row=>'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button>'+badge(row.state)+'</div>').join('')||'<p class="empty">Нет записей.</p>'}</section><section class="panel panel-pad"><h2>Сегодня</h2><p class="muted">Календарь и сообщения пока не подключены к серверу.</p><button class="ghost" data-route="projects">Все проекты</button></section></div>`;
 }
 function eventDetail(r){
- showDialog(r.title,'<p class="eyebrow">'+(r.kind==='consultation'?'Консультация':'Мероприятие')+'</p><p>'+esc(niceDate(r.starts_at))+' — '+esc(niceDate(r.ends_at))+'</p><p style="overflow-wrap:anywhere">'+esc(r.location||'Место не указано')+'</p><p class="detail-text" style="overflow-wrap:anywhere">'+esc(r.description||'Описание не указано')+'</p>'+(r.has_announcement?'<p class="pill">Объявление создано</p>':''));
+ showDialog(r.title,'<p class="eyebrow">'+(r.kind==='consultation'?'Консультация':'Мероприятие')+'</p><p>'+esc(niceDate(r.starts_at))+' — '+esc(niceDate(r.ends_at))+'</p><p style="overflow-wrap:anywhere">'+esc(r.location||'Место не указано')+'</p><p class="detail-text" style="overflow-wrap:anywhere">'+esc(r.description||'Описание не указано')+'</p>'+(r.has_announcement?'<p class="pill">Объявление создано</p>':'')+'<p class="muted">Записано '+esc(r.signup_count)+(r.capacity==null?' (без ограничения)':' из '+esc(r.capacity))+'</p>'+(r.registered?'<p class="pill">Вы записаны</p>':r.can_signup?(r.capacity!=null&&r.signup_count>=r.capacity?'<p class="muted">Свободных мест нет</p>':'<button class="btn" data-action="signup-event" data-id="'+esc(r.id)+'">Записаться</button>'):''));
 }
 function createEvent(){
  if(!canPublishEvent())return;
- showDialog('Новое событие','<form class="form" id="create-event" data-id="'+crypto.randomUUID()+'"><p class="small">Событие увидят все активные внутренние участники вуза. Для консультации автоматически создается объявление.</p><label>Тип<select class="field" name="kind"><option value="event">Мероприятие</option><option value="consultation">Консультация</option></select></label><label>Название<input class="input-full" name="title" required minlength="2" maxlength="150"></label><label>Начало<input class="input-full" name="start" type="datetime-local" required></label><label>Окончание<input class="input-full" name="end" type="datetime-local" required></label><label>Место<input class="input-full" name="location" maxlength="150"></label><label>Описание<textarea name="description" maxlength="1000"></textarea></label><button class="btn" type="submit">Опубликовать событие</button></form>');
+ showDialog('Новое событие','<form class="form" id="create-event" data-id="'+crypto.randomUUID()+'"><p class="small">Событие увидят все активные внутренние участники вуза. Для консультации автоматически создается объявление.</p><label>Тип<select class="field" name="kind"><option value="event">Мероприятие</option><option value="consultation">Консультация</option></select></label><label>Название<input class="input-full" name="title" required minlength="2" maxlength="150"></label><label>Начало<input class="input-full" name="start" type="datetime-local" required></label><label>Окончание<input class="input-full" name="end" type="datetime-local" required></label><label>Место<input class="input-full" name="location" maxlength="150"></label><label>Количество мест (необязательно)<input class="input-full" name="capacity" type="number" min="1" max="2147483647" step="1"></label><label>Описание<textarea name="description" maxlength="1000"></textarea></label><button class="btn" type="submit">Опубликовать событие</button></form>');
 }
 async function load(){
  if(!active())return;
@@ -234,6 +234,7 @@ document.addEventListener('click',e=>{
   if(route==='calendar'&&(a==='event-first'||a==='event-next')){eventCursor=a==='event-next'?eventRows.at(-1)?.id:null;await load();return}
   if(route==='calendar'&&a==='event-detail'){const r=eventRows.find(r=>r.id===b.dataset.id);if(r)eventDetail(r);return}
   if(route==='calendar'&&a==='create-event'){createEvent();return}
+  if(route==='calendar'&&a==='signup-event'){const id=b.dataset.id;await call('work/signup-event',{eventId:id});await load();const r=eventRows.find(x=>x.id===id);if(r)eventDetail(r);else modal.close();notice('Вы записаны');return}
   if(a==='filter'){taskFilter=b.dataset.filter||null;cursor=null;await load();return}
   if(a==='mine'){mineOnly=!mineOnly;cursor=null;await load();return}
   if(a==='view'){if(['list','board'].includes(b.dataset.view)){taskView=b.dataset.view;render()}return}
@@ -263,7 +264,7 @@ document.addEventListener('submit',e=>{
   if(f.id==='create-event'){
     const start=new Date(get('start')),end=new Date(get('end'));
     if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start||end-start>86400000){notice('Укажите корректное время события продолжительностью до 24 часов');return}
-    await call('work/create-event',{eventId:f.dataset.id,kind:get('kind'),title:get('title'),start:utc(start),end:utc(end),description:get('description'),location:get('location')});
+    await call('work/create-event',{eventId:f.dataset.id,kind:get('kind'),title:get('title'),start:utc(start),end:utc(end),description:get('description'),location:get('location'),capacity:get('capacity')?Number(get('capacity')):null});
     // Select the week containing the new event, not an unrelated current week.
     weekOffset=0;const base=weekBounds().start;
     const civil=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());

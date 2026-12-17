@@ -379,6 +379,20 @@ async function exercise(origin, provider) {
     await student('work/events',{...range,orgId:randomUUID()},403);
     await student('work/events',{...range,end:'2099-01-01T00:00:00Z'},400);
     console.log('PASS scoped event publication, transactional consultation announcement, rollback and keyset');
+    const signupId=randomUUID(),future=new Date(Math.floor(Date.now()/1000)*1000+86400000);
+    const signupEvent={...eventBody,eventId:signupId,title:'QA limited event',start:stamp(future),end:stamp(new Date(+future+3600000)),capacity:1};
+    await owner('work/create-event',{...signupEvent,capacity:0},400);
+    await owner('work/create-event',signupEvent);
+    const signupPayload={orgId,eventId:signupId};
+    await student('work/signup-event',{...signupPayload,eventId:randomUUID()},403);
+    await student('work/signup-event',{...signupPayload,orgId:randomUUID()},403);
+    const signupRace=await Promise.all([student,owner].map(c=>c('work/signup-event',signupPayload,[200,409])));
+    check(signupRace.filter(x=>x.result?.registered===true).length===1&&signupRace.filter(x=>x.error==='event_full').length===1,'Event capacity race');
+    const winner=signupRace[0].result?student:owner;
+    check((await winner('work/signup-event',signupPayload)).result.signup_count===1,'Idempotent event signup');
+    check(sql("select count(*) from brief.event_signups where org_id='"+orgId+"' and event_id='"+signupId+"';",'signup count')==='1','Duplicate event signup');
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+signupId+"' and action='event.signup';",'signup audit')==='1','Duplicate signup audit');
+    console.log('PASS concurrent capacity, idempotent event registration and audit');
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workCreateTask('QA UI Task',studentId);
@@ -412,6 +426,7 @@ async function exercise(origin, provider) {
     await student('access/invite',{orgId,role:'student'},403);
     await student('work/tasks',{orgId},403);
     await student('work/events',range,403);
+    await student('work/signup-event',{orgId,eventId:signupId},403);
     await student('work/history',{orgId,taskId},403);
     await student('work/results',{orgId,taskId},403);
     await student('work/candidates',{orgId,projectId},403);
@@ -507,7 +522,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
