@@ -179,7 +179,10 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             if !matches!(minutes, 0 | 15 | 60 | 1440) {
                 return None;
             }
-            ("set_event_reminder_preference", json!({"o":org,"minutes":minutes}))
+            (
+                "set_event_reminder_preference",
+                json!({"o":org,"minutes":minutes}),
+            )
         }
         "acknowledge-reminder" if uuid(field(body, "eventId")) => (
             "acknowledge_event_reminder",
@@ -591,7 +594,13 @@ mod tests {
         let (rpc, data) = payload("/api/work/acknowledge-reminder", &b).unwrap();
         assert_eq!(rpc, "acknowledge_event_reminder");
         assert_eq!(data, json!({"o":O,"e":A,"expected":2}));
-        assert!(payload("/api/work/event-reminders", &json!({"orgId":O,"pageSize":21})).is_none());
+        assert!(
+            payload(
+                "/api/work/event-reminders",
+                &json!({"orgId":O,"pageSize":21})
+            )
+            .is_none()
+        );
     }
     #[test]
     fn timezone_preference_uses_session_identity() {
