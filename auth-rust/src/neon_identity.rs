@@ -68,7 +68,7 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
     token
 }
 
-fn verified_session(value: &Value) -> Option<Uuid> {
+fn verified_session(value: &Value) -> Option<(Uuid, Uuid)> {
     let user = value.get("user")?;
     let session = value.get("session")?;
     let id = Uuid::parse_str(user.get("id")?.as_str()?).ok()?;
@@ -85,7 +85,7 @@ fn verified_session(value: &Value) -> Option<Uuid> {
     }
     // Expiration and revocation are checked by the live get-session endpoint,
     // with its cookie cache bypassed. No trust in a caller-supplied JWT or GUC.
-    Some(id)
+    Some((id, session_id))
 }
 
 impl IdentityClient {
@@ -107,7 +107,7 @@ impl IdentityClient {
         })
     }
 
-    async fn identity(&self, token: &str) -> Result<Option<Uuid>, ()> {
+    async fn identity(&self, token: &str) -> Result<Option<(Uuid, Uuid)>, ()> {
         if !cookie_value(token) {
             return Ok(None);
         }
@@ -168,7 +168,7 @@ impl IdentityClient {
             return error(401, "session_required");
         };
         match self.identity(token).await {
-            Ok(Some(id)) => reply(
+            Ok(Some((id, _session_id))) => reply(
                 200,
                 json!({"authenticated":true,"id":id.to_string()}),
                 vec![],
@@ -229,7 +229,13 @@ mod tests {
             "user":{"id":ID,"email":"qa@example.invalid","emailVerified":true},
             "session":{"id":"30000000-0000-0000-0000-000000000001","userId":ID,"expiresAt":"2026-12-18T00:00:00Z"}
         });
-        assert_eq!(verified_session(&body), Uuid::parse_str(ID).ok());
+        assert_eq!(
+            verified_session(&body),
+            Some((
+                Uuid::parse_str(ID).unwrap(),
+                Uuid::parse_str("30000000-0000-0000-0000-000000000001").unwrap()
+            ))
+        );
         body["session"]["id"] = Value::Null;
         assert!(verified_session(&body).is_none());
         body["session"]["id"] = json!("30000000-0000-0000-0000-000000000001");
