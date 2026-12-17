@@ -1,7 +1,12 @@
 //! Isolated Neon session verification and optional private QA work transport.
 //! The real provider, not a decoded browser claim, determines session validity.
-use super::{Response, email_valid, error, exact_origin, loopback_origin, neon_work, reply, unavailable};
-use axum::{body::Body, http::{HeaderMap, Method, header}};
+use super::{
+    Response, email_valid, error, exact_origin, loopback_origin, neon_work, reply, unavailable,
+};
+use axum::{
+    body::Body,
+    http::{HeaderMap, Method, header},
+};
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::time::Duration;

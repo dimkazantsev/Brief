@@ -58,8 +58,13 @@ fn route(path: &str) -> Option<(&str, bool)> {
     let route = path.strip_prefix("/api/work/")?;
     match route {
         "calendar" | "timetable" | "events" | "announcements" => Some((route, false)),
-        "create-event" | "change-event" | "cancel-event" | "signup-event" | "withdraw-event"
-        | "create-announcement" | "acknowledge-announcement" => Some((route, true)),
+        "create-event"
+        | "change-event"
+        | "cancel-event"
+        | "signup-event"
+        | "withdraw-event"
+        | "create-announcement"
+        | "acknowledge-announcement" => Some((route, true)),
         _ => None,
     }
 }
@@ -84,9 +89,13 @@ fn query(path: &str, body: &Value, user: Uuid, session: Uuid, org: Uuid) -> Opti
         if payload.len() > 16 * 1024 {
             return None;
         }
-        Some(json!({"query":WRITE,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}))
+        Some(
+            json!({"query":WRITE,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}),
+        )
     } else {
-        Some(json!({"query":READ,"params":[user.to_string(),session.to_string(),org.to_string(),route,data["window_start"],data["window_end"],data["after_id"],data["page_size"].as_u64()?.to_string()]}))
+        Some(
+            json!({"query":READ,"params":[user.to_string(),session.to_string(),org.to_string(),route,data["window_start"],data["window_end"],data["after_id"],data["page_size"].as_u64()?.to_string()]}),
+        )
     }
 }
 
@@ -108,7 +117,12 @@ fn result(value: &Value) -> Option<Value> {
 fn denied(path: &str, status: u16, code: &str) -> Response {
     match code {
         "42501" => error(403, "operation_denied"),
-        "40001" if matches!(path, "/api/work/create-event" | "/api/work/create-announcement") => {
+        "40001"
+            if matches!(
+                path,
+                "/api/work/create-event" | "/api/work/create-announcement"
+            ) =>
+        {
             error(409, "creation_conflict")
         }
         "40001" => error(409, "stale_version"),
@@ -176,7 +190,10 @@ impl WorkClient {
             Err(_) => return unavailable(),
         };
         let status = response.status().as_u16();
-        if response.content_length().is_some_and(|n| n > MAX_RESPONSE as u64) {
+        if response
+            .content_length()
+            .is_some_and(|n| n > MAX_RESPONSE as u64)
+        {
             return unavailable();
         }
         let mut bytes = Vec::new();
@@ -267,11 +284,17 @@ mod tests {
 
     #[test]
     fn raw_result_shape_and_errors() {
-        assert_eq!(result(&json!({"rowCount":1,"rows":[["[]"]]})), Some(json!([])));
+        assert_eq!(
+            result(&json!({"rowCount":1,"rows":[["[]"]]})),
+            Some(json!([]))
+        );
         assert!(result(&json!({"rowCount":0,"rows":[]})).is_none());
         assert!(result(&json!({"rowCount":1,"rows":[["[]","extra"]]})).is_none());
         assert!(result(&json!({"rowCount":1,"rows":[[{}]]})).is_none());
         assert_eq!(denied("/api/work/signup-event", 400, "40001").status(), 409);
-        assert_eq!(denied("/api/work/announcements", 400, "42501").status(), 403);
+        assert_eq!(
+            denied("/api/work/announcements", 400, "42501").status(),
+            403
+        );
     }
 }
