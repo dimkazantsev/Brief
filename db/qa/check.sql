@@ -32,6 +32,7 @@ end $$;
 \ir ../012_calendar_events.sql
 \ir ../013_event_signups.sql
 \ir ../014_announcements.sql
+\ir ../015_event_lifecycle.sql
 
 -- Check the final schema as well as the per-migration tests.
 do $$
@@ -51,7 +52,7 @@ begin
     execute format('select exists (select from brief.%I)', tbl.tablename) into dirty;
     if dirty then raise exception 'Fixtures left in %', tbl.tablename; end if;
   end loop;
-  if n <> 26 then raise exception 'Unexpected table count % after 014', n; end if;
+  if n <> 26 then raise exception 'Unexpected table count % after 015', n; end if;
   if exists (
     select from pg_proc p where p.pronamespace = 'brief'::regnamespace and p.prosecdef
     and (('search_path=""' = any(p.proconfig)) is distinct from true

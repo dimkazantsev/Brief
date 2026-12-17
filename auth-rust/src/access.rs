@@ -177,7 +177,11 @@ pub(super) async fn handle(
         if rpc == "signup_calendar_event" && field(&r.body, "code") == "23514" {
             return error(409, "event_full");
         }
-        if matches!(rpc, "task_action" | "submit_result") && field(&r.body, "code") == "40001" {
+        if matches!(
+            rpc,
+            "task_action" | "submit_result" | "change_calendar_event" | "cancel_calendar_event"
+        ) && field(&r.body, "code") == "40001"
+        {
             return error(409, "stale_version");
         }
         let status = if r.status == 401 {

@@ -23,6 +23,8 @@ const ROUTES: &[&str] = &[
     "events",
     "create-event",
     "signup-event",
+    "change-event",
+    "cancel-event",
     "announcements",
     "create-announcement",
     "acknowledge-announcement",
@@ -164,7 +166,7 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 return None;
             }
             (
-                "published_event_page_v2",
+                "published_event_page_v3",
                 json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
             )
         }
@@ -190,7 +192,11 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             "signup_calendar_event",
             json!({"o":org,"e":field(body,"eventId")}),
         ),
-        "create-event" if uuid(field(body, "eventId")) && text(title, 2, 150) => {
+        "cancel-event" if uuid(field(body, "eventId")) => (
+            "cancel_calendar_event",
+            json!({"o":org,"e":field(body,"eventId"),"expected":version(body,"version")?}),
+        ),
+        "create-event" | "change-event" if uuid(field(body, "eventId")) && text(title, 2, 150) => {
             let capacity = match body.get("capacity") {
                 None | Some(Value::Null) => None,
                 Some(v) => Some(v.as_u64().filter(|n| (1..=2_147_483_647).contains(n))?),
@@ -208,6 +214,12 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 || location.chars().count() > 150
             {
                 return None;
+            }
+            if path.ends_with("/change-event") {
+                return Some((
+                    "change_calendar_event",
+                    json!({"o":org,"e":field(body,"eventId"),"expected":version(body,"version")?,"n":title,"descr":description,"place":location,"starts":start,"ends":end,"places":capacity}),
+                ));
             }
             (
                 "publish_calendar_event_v2",
@@ -380,6 +392,14 @@ mod tests {
         let mut invalid = b;
         invalid["description"] = json!("x".repeat(2001));
         assert!(payload("/api/work/create-announcement", &invalid).is_none());
+    }
+    #[test]
+    fn event_lifecycle_requires_version() {
+        let b = json!({"orgId":O,"eventId":A,"version":2,"userId":B});
+        let (rpc, data) = payload("/api/work/cancel-event", &b).unwrap();
+        assert_eq!(rpc, "cancel_calendar_event");
+        assert_eq!(data, json!({"o":O,"e":A,"expected":2}));
+        assert!(payload("/api/work/cancel-event", &json!({"orgId":O,"eventId":A})).is_none());
     }
     #[test]
     fn signup_uses_only_session_identity() {

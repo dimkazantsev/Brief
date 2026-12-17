@@ -431,6 +431,32 @@ async function exercise(origin, provider) {
     await ui.owner.returnRegistration();
     await ui.student.returnRegistration();
     console.log('PASS connected work UI in real Chrome, creation, independent session, transitions and DB persistence');
+    const lifeId=randomUUID(),life={...signupEvent,eventId:lifeId,kind:'consultation',title:'QA lifecycle',capacity:2};
+    await owner('work/create-event',life);
+    await student('work/signup-event',{orgId,eventId:lifeId});
+    await student('work/acknowledge-announcement',{orgId,announcementId:lifeId});
+    const change={...life,title:'QA moved consultation',version:1};
+    await student('work/change-event',change,403);
+    await owner('work/change-event',{...change,capacity:0},400);
+    const changed=(await owner('work/change-event',change)).result;
+    check(changed.version===2,'Event version');
+    await owner('work/change-event',change,409);
+    const current=(await student('work/announcements',{orgId})).result.find(x=>x.title.includes('QA moved consultation'));
+    check(current&&current.id!==lifeId&&current.acknowledged_at===null,'New consultation notice requires acknowledgement');
+    await student('work/acknowledge-announcement',{orgId,announcementId:lifeId},403);
+    check(sql("select count(*) from brief.announcement_reads where org_id='"+orgId+"' and announcement_id='"+lifeId+"';",'old receipt')==='1','Original receipt retained');
+    await student('work/cancel-event',{orgId,eventId:lifeId,version:2},403);
+    await owner('work/cancel-event',{orgId,eventId:lifeId,version:1},409);
+    const cancelled=(await owner('work/cancel-event',{orgId,eventId:lifeId,version:2})).result;
+    check(cancelled.version===3&&cancelled.cancelled_at,'Cancellation');
+    check((await owner('work/cancel-event',{orgId,eventId:lifeId,version:2})).result.cancelled_at===cancelled.cancelled_at,'Idempotent cancellation');
+    await student('work/signup-event',{orgId,eventId:lifeId},400);
+    const lifeRange={orgId,start:stamp(new Date(+future-3600000)),end:stamp(new Date(+future+7200000))};
+    const cancelledRow=(await student('work/events',lifeRange)).result.find(x=>x.id===lifeId);
+    check(cancelledRow?.cancelled_at&&cancelledRow.signup_count===1&&!cancelledRow.can_signup,'Cancelled calendar state and retained signups');
+    check((await student('work/announcements',{orgId})).result.some(x=>x.title.includes('Отмена консультации')&&x.acknowledged_at===null&&!x.event_start),'Cancellation notice');
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+lifeId+"' and action='event.cancel';",'cancel audit')==='1','Duplicate cancellation audit');
+    console.log('PASS event version, cancellation, retained signup and new consultation notice');
     await student('access/appoint-leader',{orgId,userId:studentId,directionId},403);
     await student('access/appoint-moderator',{orgId,userId:studentId},403);
     await student('access/invite',{orgId,role:'external'},403);
@@ -547,7 +573,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
