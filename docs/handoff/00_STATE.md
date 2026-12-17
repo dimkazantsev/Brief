@@ -1,5 +1,9 @@
 # 00. Фактическое состояние БРИФ
 
+## QA 0.9.6 / запись на события
+
+Кодовый SHA `620234d33449f14beae0ea187fda005827dfcdb6`, три CI success, Rust 19/19, RLS 26 таблиц, конкурентная запись на последнее место проверена. Vercel preview READY: https://brief-4ipyr4w60-richard-alabama-3123.vercel.app/, HTTP 200 config, release 0.9.6, registrationEnabled=false. Новый срез 014 добавляет ленту и отдельное ознакомление. До приемки 0.9.7 нужен CI. Production и облачные БД не меняются. [Отчет](verification/RUST_04A.md).
+
 ## QA 0.9.5 / подтвержденный релиз
 
 Кодовый SHA `21642a341b73c5b2a67f2d88612871d8a2fe27d4`, три CI success, Rust 18/18. Vercel preview READY: https://brief-fkhweyvea-richard-alabama-3123.vercel.app/. HTTP 200 для HTML, CSS, WASM и config; release 0.9.5, registrationEnabled=false. [Отчет и следующий точный блок](verification/RUST_04A.md). Мероприятия и консультации проверены в изолированной среде. Далее запись на события и отдельное подтверждение объявлений. RUST-03b частичен, RUST-04a в процессе. Production, main и облачные базы не изменены; Rust HTTP backend не размещен на preview.

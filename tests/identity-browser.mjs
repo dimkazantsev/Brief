@@ -199,6 +199,20 @@ export async function browsers({dir, origin, port, running, check}) {
         await button('Закрыть');
         await workNav('tasks');
       },
+      async workAnnouncement(title) {
+        await workNav('home');
+        await workReady();
+        await button('Объявления');
+        await workReady();
+        await run(await element("//button[@data-action='announcement-detail'][.//strong[.='"+title+"']]",'announcement')+'/click',{},'announcement');
+        await see('QA notice body');
+        await button('Ознакомился');
+        await workReady();
+        await see('Ознакомление подтверждено');
+        await button('Закрыть');
+        check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth <= innerWidth+1',args:[]},'announcement width'),'Announcement overflow');
+        await workNav('tasks');
+      },
       async workFilterBoard(title) {
         await run(await element("//button[@data-action='filter' and @data-filter='done']",'completed filter')+'/click',{},'completed filter');
         await element("//button[@data-action='filter' and @data-filter='done' and @aria-pressed='true']",'completed selected');

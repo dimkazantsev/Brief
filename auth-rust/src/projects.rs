@@ -23,6 +23,9 @@ const ROUTES: &[&str] = &[
     "events",
     "create-event",
     "signup-event",
+    "announcements",
+    "create-announcement",
+    "acknowledge-announcement",
 ];
 
 pub(super) fn known_route(path: &str) -> bool {
@@ -165,6 +168,24 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
             )
         }
+        "announcements" if cursor(body) => (
+            "announcement_page",
+            json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
+        ),
+        "create-announcement" if uuid(field(body, "announcementId")) && text(title, 2, 180) => {
+            let description = body.get("description")?.as_str()?.trim();
+            if !text(description, 1, 2000) {
+                return None;
+            }
+            (
+                "publish_announcement",
+                json!({"o":org,"a":field(body,"announcementId"),"n":title,"descr":description}),
+            )
+        }
+        "acknowledge-announcement" if uuid(field(body, "announcementId")) => (
+            "acknowledge_announcement",
+            json!({"o":org,"a":field(body,"announcementId")}),
+        ),
         "signup-event" if uuid(field(body, "eventId")) => (
             "signup_calendar_event",
             json!({"o":org,"e":field(body,"eventId")}),
@@ -344,6 +365,20 @@ mod tests {
         invalid["description"] = json!("x".repeat(1001));
         assert!(payload("/api/work/create-event", &invalid).is_none());
         assert!(payload("/api/work/events", &json!({"orgId":O,"start":"2026-12-14T00:00:00Z","end":"2026-12-21T00:00:00Z","pageSize":21})).is_none());
+    }
+    #[test]
+    fn announcement_routes_are_scoped_and_bounded() {
+        let b = json!({"orgId":O,"announcementId":A,"title":"QA","description":"Notice","userId":B});
+        let (rpc, data) = payload("/api/work/create-announcement", &b).unwrap();
+        assert_eq!(rpc, "publish_announcement");
+        assert_eq!(data["descr"], "Notice");
+        let (rpc, data) = payload("/api/work/acknowledge-announcement", &b).unwrap();
+        assert_eq!(rpc, "acknowledge_announcement");
+        assert_eq!(data, json!({"o":O,"a":A}));
+        assert!(payload("/api/work/announcements", &json!({"orgId":O,"pageSize":21})).is_none());
+        let mut invalid = b;
+        invalid["description"] = json!("x".repeat(2001));
+        assert!(payload("/api/work/create-announcement", &invalid).is_none());
     }
     #[test]
     fn signup_uses_only_session_identity() {

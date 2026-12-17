@@ -254,6 +254,7 @@ impl Provider {
                 | "/rest/v1/rpc/task_result_page"
                 | "/rest/v1/rpc/published_event_page"
                 | "/rest/v1/rpc/published_event_page_v2"
+                | "/rest/v1/rpc/announcement_page"
         ) {
             512 * 1024
         } else {

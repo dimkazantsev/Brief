@@ -3,7 +3,7 @@
 import { I, navs, brand, navigationButton } from './shell.mjs';
 const $=s=>document.querySelector(s);
 const workspace=$('#root');
-const available=new Set(['home','projects','tasks','calendar']);
+const available=new Set(['home','projects','tasks','calendar','announcements']);
 const navigation=()=>navs.map(([label,r,icon])=>navigationButton(label,r,icon,'home',!available.has(r))).join('');
 workspace.innerHTML=`<header class="top"><div class="top-inner"><button class="logo" data-route="home" aria-label="БРИФ, главная">${brand}</button><nav class="nav" aria-label="Основные разделы">${navigation()}</nav><div class="tools"><a class="ghost" href="/registration.html">${I('user')}<span>Аккаунт</span></a></div></div></header><main class="wrap"><div class="crumb"><span>БРИФ / Рабочее пространство</span><span class="right" id="connection" role="status">Подключение</span></div><div id="work" aria-busy="true"><p>Проверяем сессию…</p></div><footer class="footer"><span>БРИФ · Университетское пространство</span><span>Изолированный синтетический стенд</span></footer></main><nav class="mobile-nav" aria-label="Мобильные разделы">${navigation()}</nav>`;
 const root=$('#work'), modal=$('#modal');
@@ -15,7 +15,7 @@ let orgId,context,route='home',rows=[],cursor=null,busy=false,selected=null,proj
 let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
 let taskFilter=null, mineOnly=false, taskView='list';
 let resultRows=[],resultTask=null;
-let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null;
+let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null,announcementRows=[];
 const canPublishEvent=()=>['owner','moderator'].includes(context?.role);
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
@@ -30,7 +30,7 @@ const nameDir=id=>context.directions?.find(d=>d.id===id)?.name||'Направл�
 const niceDate=v=>v?new Date(v).toLocaleString('ru-RU'):'Без срока';
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];eventRows=[];eventCursor=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];eventCursor=null;announcementRows=[];projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?(route==='calendar'?'Места закончились. Обновите календарь.':'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -85,6 +85,7 @@ function render(){
   renderHome();return;
  }
  if(route==='calendar'){renderCalendar();return}
+ if(route==='announcements'){renderAnnouncements();return}
  const title=route==='projects'?'Проекты':'Поручения';
  const add=manager()?'<button class="btn" data-action="create">'+(route==='projects'?'Новый проект':'Новое поручение')+'</button>':'';
  const list=rows.length?rows.map(row=>route==='projects'
@@ -101,7 +102,18 @@ function renderHome(){
  root.innerHTML=`<div class="page-head home-head"><div><div class="eyebrow"><span class="date-dot"></span> ЛИЧНАЯ ПОВЕСТКА</div><h1>Мой день<span class="heading-point">.</span></h1><p>Все важное из твоих проектов и команды.</p></div><div class="home-head-actions"><button class="ghost" data-action="reload">Обновить</button><button class="btn" data-route="tasks">Мои задачи</button></div></div>
  <div class="unified-overview"><section class="focus-card"><div class="focus-copy"><span class="focus-label"><i></i> В ФОКУСЕ</span><h2>${esc(next?.title||'Нет активных поручений на этой странице')}</h2><p>${next?esc(niceDate(next.due_at)):'Открой список задач или проектов.'}</p>${action}</div><div class="focus-graphic" aria-hidden="true"><span class="orbit-line orbit-1"></span><span class="orbit-line orbit-2"></span><span class="orbit-line orbit-3"></span><span class="orbit-bead bead1"></span><span class="orbit-bead bead2"></span><span class="orbit-bead bead3"></span><span class="orbit-core">${I('task')}</span></div><div class="focus-index">01 <span>/</span> БРИФ</div></section>
  <section class="panel day-summary"><div class="summary-top"><div><div class="eyebrow">МОЯ АКТИВНОСТЬ</div><h2>Личный обзор</h2></div></div><div class="summary-numbers"><button data-route="tasks"><b>${rows.length}</b><span>поручений на странице</span>${I('chev')}</button><button data-route="tasks"><b>${unfinished.length}</b><span>активных на странице</span>${I('chev')}</button><button data-route="tasks"><b>${done}</b><span>завершено на странице</span>${I('chev')}</button></div><div class="summary-foot">Показатели только по первой странице, без оценки общей продуктивности.</div></section></div>
- <div class="home-main"><section class="panel day-tasks"><div class="panel-head"><h2>Мои поручения</h2><button class="text-btn" data-route="tasks">Все задачи</button></div>${rows.map(row=>'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button>'+badge(row.state)+'</div>').join('')||'<p class="empty">Нет записей.</p>'}</section><section class="panel panel-pad"><h2>Сегодня</h2><p class="muted">Календарь и сообщения пока не подключены к серверу.</p><button class="ghost" data-route="projects">Все проекты</button></section></div>`;
+ <div class="home-main"><section class="panel day-tasks"><div class="panel-head"><h2>Мои поручения</h2><button class="text-btn" data-route="tasks">Все задачи</button></div>${rows.map(row=>'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button>'+badge(row.state)+'</div>').join('')||'<p class="empty">Нет записей.</p>'}</section><section class="panel panel-pad"><h2>Сегодня</h2><p class="muted">Календарь и объявления доступны. Мессенджер пока не подключен.</p><div class="actions"><button class="ghost" data-route="calendar">Календарь</button><button class="ghost" data-route="announcements">Объявления</button></div></section></div>`;
+}
+function renderAnnouncements(){
+ const list=announcementRows.map(r=>'<button class="news-item" data-action="announcement-detail" data-id="'+esc(r.id)+'"><span class="iconbox">'+I('flag')+'</span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(niceDate(r.created_at))+' · '+(r.acknowledged_at?'Ознакомление подтверждено':r.can_acknowledge?'Требуется ознакомление':'Просмотр')+'</small></span></button>').join('');
+ root.innerHTML='<div class="page-head"><div><div class="eyebrow">УНИВЕРСИТЕТСКОЕ ПРОСТРАНСТВО</div><h1>Объявления</h1><p>Общие объявления и консультации.</p></div><div class="actions"><button class="ghost" data-route="home">Главная</button><button class="ghost" data-action="reload">Обновить</button>'+(canPublishEvent()?'<button class="btn" data-action="create-announcement">Новое объявление</button>':'')+'</div></div><section class="panel brief-news">'+(list||'<p class="empty">Нет объявлений.</p>')+'</section><div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(announcementRows.length===20?'<button class="ghost" data-action="next">Еще объявления</button>':'')+'</div>';
+}
+function announcementDetail(r){
+ showDialog(r.title,'<p class="small">'+esc(niceDate(r.created_at))+'</p>'+(r.event_start?'<p>Начало консультации: '+esc(niceDate(r.event_start))+'</p>':'')+'<p class="detail-text" style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(r.body)+'</p>'+(r.acknowledged_at?'<p class="pill">Ознакомление подтверждено</p><p class="small">'+esc(niceDate(r.acknowledged_at))+'</p>':r.can_acknowledge?'<button class="btn" data-action="acknowledge-announcement" data-id="'+esc(r.id)+'">Ознакомился</button>':''));
+}
+function createAnnouncement(){
+ if(!canPublishEvent())return;
+ showDialog('Новое объявление','<form class="form" id="create-announcement" data-id="'+crypto.randomUUID()+'"><p class="small">Для всех активных внутренних участников вуза.</p><label>Название<input class="input-full" name="title" required minlength="2" maxlength="180"></label><label>Текст<textarea name="description" required maxlength="2000"></textarea></label><button class="btn" type="submit">Опубликовать объявление</button></form>');
 }
 function eventDetail(r){
  showDialog(r.title,'<p class="eyebrow">'+(r.kind==='consultation'?'Консультация':'Мероприятие')+'</p><p>'+esc(niceDate(r.starts_at))+' — '+esc(niceDate(r.ends_at))+'</p><p style="overflow-wrap:anywhere">'+esc(r.location||'Место не указано')+'</p><p class="detail-text" style="overflow-wrap:anywhere">'+esc(r.description||'Описание не указано')+'</p>'+(r.has_announcement?'<p class="pill">Объявление создано</p>':'')+'<p class="muted">Записано '+esc(r.signup_count)+(r.capacity==null?' (без ограничения)':' из '+esc(r.capacity))+'</p>'+(r.registered?'<p class="pill">Вы записаны</p>':r.can_signup?(r.capacity!=null&&r.signup_count>=r.capacity?'<p class="muted">Свободных мест нет</p>':'<button class="btn" data-action="signup-event" data-id="'+esc(r.id)+'">Записаться</button>'):''));
@@ -113,6 +125,7 @@ function createEvent(){
 async function load(){
  if(!active())return;
  const args={after:cursor};
+ if(route==='announcements'){const page=await call('work/announcements',{...args,pageSize:20});if(!Array.isArray(page))throw Error('Invalid announcement page');announcementRows=page;render();return}
  if(route==='tasks'){args.projectId=selected;args.state=taskFilter;args.mine=mineOnly;}
  if(route==='calendar'){
   const {start,end}=weekBounds();args.start=utc(start);args.end=utc(end);args.pageSize=10;
@@ -228,6 +241,10 @@ document.addEventListener('click',e=>{
  void exclusive(async()=>{
   if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;eventCursor=null;dayIndex=(new Date().getDay()+6)%7}modal.close();await load();return}
   if(a==='reload'){await load();return}
+  if(route==='announcements'&&(a==='first'||a==='next')){cursor=a==='next'?announcementRows.at(-1)?.id:null;await load();return}
+  if(route==='announcements'&&a==='announcement-detail'){const r=announcementRows.find(x=>x.id===b.dataset.id);if(r)announcementDetail(r);return}
+  if(route==='announcements'&&a==='create-announcement'){createAnnouncement();return}
+  if(route==='announcements'&&a==='acknowledge-announcement'){const id=b.dataset.id;const result=await call('work/acknowledge-announcement',{announcementId:id});if(!result?.acknowledged_at)throw Error('Invalid receipt');const r=announcementRows.find(x=>x.id===id);if(r){r.acknowledged_at=result.acknowledged_at;render();announcementDetail(r)}return}
   if(route==='calendar'&&a==='week'){const shift=Number(b.dataset.offset);if(shift===1||shift===-1){weekOffset+=shift;cursor=null;eventCursor=null;await load()}return}
   if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=(new Date().getDay()+6)%7;cursor=null;eventCursor=null;await load();return}
   if(route==='calendar'&&a==='day'){const i=Number(b.dataset.day);if(Number.isInteger(i)&&i>=0&&i<7){dayIndex=i;render()}return}
@@ -258,10 +275,11 @@ document.addEventListener('click',e=>{
 });
 modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 document.addEventListener('submit',e=>{
- const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event'].includes(f.id))return;e.preventDefault();
+ const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
  void exclusive(async()=>{
-  if(f.id==='create-event'){
+  if(f.id==='create-announcement'){await call('work/create-announcement',{announcementId:f.dataset.id,title:get('title'),description:get('description')});cursor=null;modal.close();await load();notice('Объявление опубликовано');return}
+   if(f.id==='create-event'){
     const start=new Date(get('start')),end=new Date(get('end'));
     if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start||end-start>86400000){notice('Укажите корректное время события продолжительностью до 24 часов');return}
     await call('work/create-event',{eventId:f.dataset.id,kind:get('kind'),title:get('title'),start:utc(start),end:utc(end),description:get('description'),location:get('location'),capacity:get('capacity')?Number(get('capacity')):null});

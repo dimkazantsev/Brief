@@ -393,12 +393,35 @@ async function exercise(origin, provider) {
     check(sql("select count(*) from brief.event_signups where org_id='"+orgId+"' and event_id='"+signupId+"';",'signup count')==='1','Duplicate event signup');
     check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+signupId+"' and action='event.signup';",'signup audit')==='1','Duplicate signup audit');
     console.log('PASS concurrent capacity, idempotent event registration and audit');
+    const announcementId=randomUUID(),legacyAnnouncement=randomUUID();
+    const announcement={orgId,announcementId,title:'QA separate announcement',description:'QA notice body'};
+    sql("insert into brief.announcements(org_id,id,title,body) values ('"+orgId+"','"+legacyAnnouncement+"','Legacy private','QA hidden');",'unclassified notice');
+    await student('work/create-announcement',announcement,403);
+    await owner('work/create-announcement',{...announcement,description:''},400);
+    check((await owner('work/create-announcement',announcement)).result===announcementId,'Standalone announcement publication');
+    const feed=(await student('work/announcements',{orgId})).result;
+    check(feed.length===2&&feed.some(x=>x.id===consultationId&&x.event_start)&&feed.some(x=>x.id===announcementId)&&feed.every(x=>x.acknowledged_at===null),'Scoped unread feed');
+    const feedPage=(await student('work/announcements',{orgId,pageSize:1})).result;
+    const feedNext=(await student('work/announcements',{orgId,pageSize:1,after:feedPage[0].id})).result;
+    check(feedNext.length===1&&feedNext[0].id!==feedPage[0].id,'Announcement keyset');
+    await student('work/announcements',{orgId,after:legacyAnnouncement},400);
+    await student('work/announcements',{orgId:randomUUID()},403);
+    await student('work/acknowledge-announcement',{orgId,announcementId:legacyAnnouncement},403);
+    const receipt={orgId,announcementId:consultationId};
+    const acknowledgements=await Promise.all([1,2].map(()=>student('work/acknowledge-announcement',receipt)));
+    check(acknowledgements[0].result.acknowledged_at&&acknowledgements[0].result.acknowledged_at===acknowledgements[1].result.acknowledged_at,'Stable receipt timestamp');
+    check((await student('work/announcements',{orgId})).result.find(x=>x.id===consultationId).acknowledged_at,'Receipt persisted');
+    check((await owner('work/announcements',{orgId})).result.find(x=>x.id===consultationId).acknowledged_at===null,'Receipt must be personal');
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+consultationId+"' and action='announcement.acknowledge';",'ack audit')==='1','Duplicate acknowledgement audit');
+    console.log('PASS published announcements, keyset, explicit personal receipt and concurrent replay');
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workCreateTask('QA UI Task',studentId);
     await ui.student.openWork('Поручения');
     await ui.student.workCalendar('QA calendar deadline');
     await ui.student.workEvent('QA consultation');
+    await ui.student.workAnnouncement('QA separate announcement');
+    check((await student('work/announcements',{orgId})).result.find(x=>x.id===announcementId).acknowledged_at,'UI acknowledgement persisted');
     await ui.student.workFilterBoard('QA UI Task');
     await ui.student.workAction('QA UI Task','Принять','В работе');
     await ui.student.workAction('QA UI Task','На проверку','На проверке');
@@ -427,6 +450,8 @@ async function exercise(origin, provider) {
     await student('work/tasks',{orgId},403);
     await student('work/events',range,403);
     await student('work/signup-event',{orgId,eventId:signupId},403);
+    await student('work/announcements',{orgId},403);
+    await student('work/acknowledge-announcement',{orgId,announcementId},403);
     await student('work/history',{orgId,taskId},403);
     await student('work/results',{orgId,taskId},403);
     await student('work/candidates',{orgId,projectId},403);
@@ -522,7 +547,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
