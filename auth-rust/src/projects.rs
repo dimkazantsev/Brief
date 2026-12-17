@@ -14,6 +14,9 @@ const ROUTES: &[&str] = &[
     "create-project",
     "create-task",
     "task-action",
+    "history",
+    "candidates",
+    "managed-projects",
 ];
 
 pub(super) fn known_route(path: &str) -> bool {
@@ -27,6 +30,12 @@ fn task_page_size(body: &Value) -> Option<u64> {
     match body.get("pageSize") {
         None => Some(10),
         Some(v) => v.as_u64().filter(|n| (1..=20).contains(n)),
+    }
+}
+fn bounded_page(body: &Value, max: u64) -> Option<u64> {
+    match body.get("pageSize") {
+        None => Some(max),
+        Some(v) => v.as_u64().filter(|n| (1..=max).contains(n)),
     }
 }
 fn due_date(body: &Value) -> bool {
@@ -81,6 +90,18 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
         "projects" if cursor(body) => (
             "project_page",
             json!({"o":org,"after_id":body["after"],"page_size":page(body)?}),
+        ),
+        "history" if uuid(task) && cursor(body) => (
+            "task_history",
+            json!({"o":org,"t":task,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
+        ),
+        "candidates" if uuid(project) && cursor(body) => (
+            "assignment_candidates",
+            json!({"o":org,"p":project,"after_id":body["after"],"page_size":bounded_page(body,40)?}),
+        ),
+        "managed-projects" if cursor(body) => (
+            "managed_project_page",
+            json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,40)?}),
         ),
         "tasks" if cursor(body) && (optional(body, "projectId") || uuid(project)) => {
             let mine = match body.get("mine") {
@@ -174,6 +195,15 @@ mod tests {
         t["assignees"] = json!([A]);
         t["due"] = json!("infinity");
         assert!(payload("/api/work/create-task", &t).is_none());
+    }
+    #[test]
+    fn scoped_read_routes_are_bounded() {
+        let b = json!({"orgId":O,"taskId":A,"pageSize":20,"after":B});
+        assert_eq!(payload("/api/work/history", &b).unwrap().1["after_id"], B);
+        assert!(payload("/api/work/history", &json!({"orgId":O,"taskId":A,"pageSize":21})).is_none());
+        assert!(payload("/api/work/candidates", &json!({"orgId":O})).is_none());
+        assert!(payload("/api/work/candidates", &json!({"orgId":O,"projectId":A,"pageSize":41})).is_none());
+        assert_eq!(payload("/api/work/managed-projects", &json!({"orgId":O})).unwrap().0, "managed_project_page");
     }
     #[test]
     fn versions_and_reasons_are_mandatory() {

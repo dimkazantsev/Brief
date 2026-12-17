@@ -157,6 +157,11 @@ export async function browsers({dir, origin, port, running, check}) {
         await button(title);
         await button(action);
         await element("//dialog[@open]//span[@data-status='"+state+"']",'updated task state');
+        if(action==='Одобрить'){
+          await button('История');
+          await see('Результат одобрен');
+          await see('Поручение создано');
+        }
         await button('Закрыть');
       },
       async returnRegistration() {

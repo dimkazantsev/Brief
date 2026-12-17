@@ -6,6 +6,7 @@ const states={assigned:'Назначена',in_progress:'В работе',review
 const label=s=>states[s]||'Неизвестный статус';
 const badge=s=>'<span class="pill" data-status="'+esc(label(s))+'">'+esc(label(s))+'</span>';
 let orgId,context,route='projects',rows=[],cursor=null,busy=false,selected=null,projects=[],members=[];
+let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:body===undefined?{}:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
@@ -55,22 +56,61 @@ function detail(row){
  if(open&&own?.state==='in_progress')actions.push(['submit','На проверку']);
  if(open&&['assigned','in_progress'].includes(own?.state))actions.push(['decline','Отказаться']);
  if(row.can_review&&row.state==='review')actions.push(['approve','Одобрить'],['return','Вернуть']);
- showDialog(row.title,badge(row.state)+'<p class="detail-text">'+esc(row.description)+'</p><p class="small">'+esc(niceDate(row.due_at))+'</p><h3>Исполнители</h3>'+row.performers.map(p=>'<div class="performer-row"><strong>'+esc(p.name)+'</strong>'+badge(p.state)+(p.reason?'<small>'+esc(p.reason)+'</small>':'')+'</div>').join('')+'<div class="actions">'+actions.map(([a,t])=>'<button class="btn" data-action="transition" data-id="'+esc(row.id)+'" data-transition="'+a+'">'+t+'</button>').join('')+'</div>');
+ showDialog(row.title,'<div class="detail-tabs"><button class="chip active" data-action="detail" data-id="'+esc(row.id)+'">О задаче</button><button class="chip" data-action="history" data-id="'+esc(row.id)+'">История</button></div>'+badge(row.state)+'<p class="detail-text">'+esc(row.description)+'</p><p class="small">'+esc(niceDate(row.due_at))+'</p><h3>Исполнители</h3>'+row.performers.map(p=>'<div class="performer-row"><strong>'+esc(p.name)+'</strong>'+badge(p.state)+(p.reason?'<small>'+esc(p.reason)+'</small>':'')+'</div>').join('')+'<div class="actions">'+actions.map(([a,t])=>'<button class="btn" data-action="transition" data-id="'+esc(row.id)+'" data-transition="'+a+'">'+t+'</button>').join('')+'</div>');
 }
 async function create(){
  if(!manager())return;
  if(route==='projects'){
   showDialog('Новый проект','<form class="form" id="create-project"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Направление<select class="field" required name="direction">'+(context.directions||[]).map(d=>'<option value="'+esc(d.id)+'">'+esc(d.name)+'</option>').join('')+'</select></label><button class="btn" type="submit">Создать проект</button></form>');
  }else{
-  projects=(await call('work/projects',{pageSize:100})).filter(p=>p.can_manage);
-  // The existing directory RPC is moderator-only. Leaders cannot yet pick
-  // assignees through this form; never bypass its permission check.
-  if(context.role==='leader'){notice('Выбор исполнителей для руководителя направления требует отдельного API.');return}
-  members=(await call('access/members',{state:'active',pageSize:100})).filter(m=>m.role!=='external');
-  if(!projects.length||!members.length){notice('Нет доступных проектов или исполнителей.');return}
-  showDialog('Новое поручение','<form class="form" id="create-task"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Проект<select class="field" required name="project">'+projects.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===selected?'selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label><label>Описание<textarea name="description" maxlength="8000"></textarea></label><label>Срок<input class="input-full" name="due" type="datetime-local"></label><fieldset><legend>Равноправные исполнители</legend>'+members.map((p,i)=>'<label><input type="checkbox" name="assignees" value="'+esc(p.user_id)+'" '+(i===0?'checked':'')+'>'+esc(p.display_name)+'</label>').join('')+'</fieldset><button class="btn" type="submit">Назначить</button></form>');
+  projectAfter=null;memberAfter=null;chosen.clear();projects=[];members=[];
+  await projectChoices(false);
+  if(!projects.length){notice('Нет доступных проектов.');return}
+  showDialog('Новое поручение','<form class="form" id="create-task"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Проект<select class="field" required name="project">'+projects.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===selected?'selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label><button type="button" class="ghost" data-action="more-projects" '+(!projectAfter?'hidden':'')+'>Еще проекты</button><label>Описание<textarea name="description" maxlength="8000"></textarea></label><label>Срок<input class="input-full" name="due" type="datetime-local"></label><fieldset><legend>Равноправные исполнители</legend><div id="candidate-list"></div><button type="button" class="ghost" data-action="more-candidates" hidden>Еще участники</button><p class="small" id="candidate-count" role="status"></p></fieldset><button class="btn" type="submit">Назначить</button></form>');
+  await candidateChoices(false);
  }
 }
+async function projectChoices(append){
+ const page=await call('work/managed-projects',{after:append?projectAfter:null,pageSize:40});
+ if(!Array.isArray(page))throw Error('Invalid project page');
+ projects=append?[...projects,...page]:page;
+ projectAfter=page.length===40?page.at(-1).id:null;
+ const f=$('#create-task');
+ if(f){
+  const value=f.elements.project.value;
+  f.elements.project.innerHTML=projects.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.title)+'</option>').join('');
+  if(projects.some(p=>p.id===value))f.elements.project.value=value;
+  f.querySelector('[data-action="more-projects"]').hidden=!projectAfter;
+ }
+}
+async function candidateChoices(append){
+ const f=$('#create-task');if(!f)return;
+ const projectId=f.elements.project.value;
+ if(!append){memberAfter=null;members=[];chosen.clear();$('#candidate-list').textContent='Загрузка участников…'}
+ const page=await call('work/candidates',{projectId,after:append?memberAfter:null,pageSize:40});
+ if(!Array.isArray(page)||f.elements.project.value!==projectId)throw Error('Invalid candidate page');
+ members=append?[...members,...page]:page;
+ memberAfter=page.length===40?page.at(-1).user_id:null;
+ $('#candidate-list').innerHTML=members.map(p=>'<label><input type="checkbox" name="assignees" value="'+esc(p.user_id)+'" '+(chosen.has(p.user_id)?'checked':'')+'>'+esc(p.display_name)+'</label>').join('')||'<p class="empty">Нет доступных участников.</p>';
+ f.querySelector('[data-action="more-candidates"]').hidden=!memberAfter;
+ $('#candidate-count').textContent='Выбрано '+chosen.size+' из 30';
+}
+async function history(row,append=false){
+ const page=await call('work/history',{taskId:row.id,after:append?historyRows.at(-1)?.id:null,pageSize:20});
+ if(!Array.isArray(page))throw Error('Invalid history page');
+ historyTask=row.id;historyRows=append?[...historyRows,...page]:page;
+ const actions={'task.create':'Поручение создано','task.accept':'Принято','task.submit':'Передано на проверку','task.decline':'Отказ','task.approve':'Результат одобрен','task.return':'Возвращено на доработку'};
+ showDialog(row.title,'<div class="detail-tabs"><button class="chip" data-action="detail" data-id="'+esc(row.id)+'">О задаче</button><button class="chip active" data-action="history" data-id="'+esc(row.id)+'">История</button></div>'+ (historyRows.length?historyRows.map(x=>'<div class="comment"><div><strong>'+esc(actions[x.action]||x.action)+'</strong><p>'+esc(x.actor_name)+'</p>'+(x.reason?'<p>'+esc(x.reason)+'</p>':'')+'<small>'+esc(niceDate(x.created_at))+'</small></div></div>').join(''):'<p class="empty">История пока пуста.</p>')+(page.length===20?'<button class="ghost" data-action="more-history">Еще события</button>':''));
+}
+document.addEventListener('change',e=>{
+ const f=e.target.closest('#create-task');if(!f)return;
+ if(e.target.name==='project'){void exclusive(()=>candidateChoices(false));return}
+ if(e.target.name==='assignees'){
+  if(e.target.checked&&chosen.size>=30){e.target.checked=false;notice('Не более 30 исполнителей');return}
+  if(e.target.checked)chosen.add(e.target.value);else chosen.delete(e.target.value);
+  $('#candidate-count').textContent='Выбрано '+chosen.size+' из 30';
+ }
+});
 async function mutate(taskId,action,reason){
  const row=rows.find(r=>r.id===taskId);if(!row)return;
  try{await call('work/task-action',{taskId,action,version:row.version,reason});}
@@ -83,7 +123,9 @@ async function exclusive(fn){
  busy=true;
  const controls=[...document.querySelectorAll('button')].filter(b=>!b.disabled);
  for(const b of controls)b.disabled=true;
- try{await fn()}catch(e){fail(e)}finally{busy=false;for(const b of controls)if(b.isConnected)b.disabled=false}
+ const fields=[...modal.querySelectorAll('input,select,textarea')].filter(x=>!x.disabled);
+ for(const x of fields)x.disabled=true;
+ try{await fn()}catch(e){fail(e)}finally{busy=false;for(const b of controls)if(b.isConnected)b.disabled=false;for(const x of fields)if(x.isConnected)x.disabled=false}
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
@@ -97,6 +139,9 @@ document.addEventListener('click',e=>{
   if(a==='project'){route='tasks';selected=b.dataset.id;cursor=null;await load();return}
   if(a==='detail'){const row=rows.find(r=>r.id===b.dataset.id);if(row)detail(row);return}
   if(a==='create'){await create();return}
+  if(a==='more-projects'&&projectAfter){await projectChoices(true);return}
+  if(a==='more-candidates'&&memberAfter){await candidateChoices(true);return}
+  if(a==='history'||a==='more-history'){const row=rows.find(r=>r.id===(a==='history'?b.dataset.id:historyTask));if(row)await history(row,a==='more-history');return}
   if(a==='transition'){
     const act=b.dataset.transition,id=b.dataset.id;
     if(['return','decline'].includes(act)){

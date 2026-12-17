@@ -296,6 +296,20 @@ async function exercise(origin, provider) {
     await owner('work/create-task',{orgId,projectId,taskId:randomUUID(),title:'QA oversized',description:description+'A',assignees:[studentId]},400);
     console.log('PASS 8000 Unicode characters and transactional return reason persistence');
     console.log('PASS Rust project/task RPC, verified roles, concurrent version conflict, independent performers and pagination');
+    const hist=(await student('work/history',{orgId,taskId,pageSize:20})).result;
+    check(hist.length===6 && hist[0].action==='task.approve' && hist.some(r=>r.action==='task.return'&&r.reason==='QA revision'),'History missing or unordered');
+    const historyFirst=(await student('work/history',{orgId,taskId,pageSize:1})).result;
+    const historyNext=(await student('work/history',{orgId,taskId,pageSize:1,after:historyFirst[0].id})).result;
+    check(historyNext.length===1&&historyNext[0].id!==historyFirst[0].id,'History cursor');
+    await student('work/history',{orgId,taskId:randomUUID()},403);
+    await student('work/history',{orgId,taskId:secondTask,after:historyFirst[0].id},400);
+    await student('work/candidates',{orgId,projectId},403);
+    const firstCandidate=(await owner('work/candidates',{orgId,projectId,pageSize:1})).result;
+    const nextCandidate=(await owner('work/candidates',{orgId,projectId,pageSize:1,after:firstCandidate[0].user_id})).result;
+    check(firstCandidate.length===1&&nextCandidate.length===1&&firstCandidate[0].user_id!==nextCandidate[0].user_id,'Candidate pagination');
+    check(Object.keys(firstCandidate[0]).sort().join(',')==='display_name,user_id','Candidate data minimization');
+    check((await student('work/managed-projects',{orgId})).result.length===0,'Student managed projects');
+    console.log('PASS scoped audit history, foreign cursor denial, minimal assignment directory and paging');
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workCreateTask('QA UI Task',studentId);
@@ -313,10 +327,20 @@ async function exercise(origin, provider) {
     await student('access/invite',{orgId,role:'external'},403);
     await owner('access/appoint-leader',{orgId,userId:studentId,directionId});
     check((await context()).role==='leader','Leader role missing');
+    const otherDirection=randomUUID(),otherProject=randomUUID();
+    sql("insert into brief.directions(id,org_id,name) values ('"+otherDirection+"','"+orgId+"','QA Other Direction');",'other direction fixture');
+    await owner('work/create-project',{orgId,directionId:otherDirection,projectId:otherProject,title:'QA Other Project'});
+    check((await student('work/candidates',{orgId,projectId})).result.some(x=>x.user_id===ownerId),'Cross-direction candidate missing');
+    await student('work/candidates',{orgId,projectId:otherProject},403);
+    check(!(await student('work/managed-projects',{orgId})).result.some(x=>x.id===otherProject),'Foreign managed project');
+    await student('work/create-task',{orgId,projectId:otherProject,taskId:randomUUID(),title:'Forbidden',assignees:[studentId]},403);
+    console.log('PASS leader scoped assignment and managed projects');
     await owner('access/restrict',{orgId,userId:studentId,state:'suspended'});
     check((await context()).state==='suspended','Suspension missing');
     await student('access/invite',{orgId,role:'student'},403);
     await student('work/tasks',{orgId},403);
+    await student('work/history',{orgId,taskId},403);
+    await student('work/candidates',{orgId,projectId},403);
     // Separate synthetic DB fixture for moderator path after leader restriction.
     sql("update brief.members set state='active' where org_id='"+orgId+"' and user_id='"+studentId+"';",'restore synthetic fixture');
     await owner('access/appoint-moderator',{orgId,userId:studentId});
@@ -409,7 +433,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
