@@ -179,7 +179,11 @@ pub(super) async fn handle(
         }
         if matches!(
             rpc,
-            "task_action" | "submit_result" | "change_calendar_event" | "cancel_calendar_event"
+            "task_action"
+                | "submit_result"
+                | "change_calendar_event"
+                | "cancel_calendar_event"
+                | "save_event_template"
         ) && field(&r.body, "code") == "40001"
         {
             return error(409, "stale_version");

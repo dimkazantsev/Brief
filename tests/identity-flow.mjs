@@ -496,6 +496,30 @@ async function exercise(origin, provider) {
     check((await student('work/announcements',{orgId})).result.some(x=>x.title.includes('Отмена консультации')&&x.acknowledged_at===null&&!x.event_start),'Cancellation notice');
     check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+lifeId+"' and action='event.cancel';",'cancel audit')==='1','Duplicate cancellation audit');
     console.log('PASS event version, cancellation, retained signup and new consultation notice');
+    const templateId=randomUUID(),otherTemplateId=randomUUID();
+    const tpl={orgId,templateId,kind:'consultation',title:'QA reusable consultation',description:'QA template body',location:'QA room',capacity:2,durationMinutes:60};
+    await student('work/save-event-template',tpl,403);
+    await student('work/event-templates',{orgId},403);
+    await owner('work/save-event-template',{...tpl,durationMinutes:1441},400);
+    check((await owner('work/save-event-template',tpl)).result===templateId,'Template saved');
+    check((await owner('work/save-event-template',tpl)).result===templateId,'Template replay');
+    await owner('work/save-event-template',{...tpl,title:'QA conflict'},409);
+    await owner('work/save-event-template',{...tpl,templateId:otherTemplateId});
+    const tp=(await owner('work/event-templates',{orgId,pageSize:1})).result;
+    const tn=(await owner('work/event-templates',{orgId,pageSize:1,after:tp[0].id})).result;
+    check(tp.length===1&&tn.length===1&&tp[0].id!==tn[0].id,'Template pagination');
+    await owner('work/event-templates',{orgId,after:randomUUID()},400);
+    await owner('work/event-templates',{orgId:randomUUID()},403);
+    check(sql("select count(*) from brief.events where org_id='"+orgId+"' and id='"+templateId+"';",'template isolation')==='0','Template must not publish an event');
+    const instantiated=randomUUID();
+    await owner('work/create-event',{...signupEvent,eventId:instantiated,title:tpl.title,kind:tpl.kind,description:tpl.description,location:tpl.location,capacity:tpl.capacity});
+    await student('work/archive-event-template',{orgId,templateId},403);
+    await owner('work/archive-event-template',{orgId,templateId});
+    await owner('work/archive-event-template',{orgId,templateId});
+    check(!(await owner('work/event-templates',{orgId})).result.some(x=>x.id===templateId),'Archived template hidden');
+    check(sql("select count(*) from brief.events where org_id='"+orgId+"' and id='"+instantiated+"';",'event after archive')==='1','Archive must not change events');
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+templateId+"' and action='event.template.archive';",'archive audit')==='1','Archive audit replay');
+    console.log('PASS template permissions, replay, keyset, independent event publication and archive');
     await student('access/appoint-leader',{orgId,userId:studentId,directionId},403);
     await student('access/appoint-moderator',{orgId,userId:studentId},403);
     await student('access/invite',{orgId,role:'external'},403);
@@ -614,7 +638,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

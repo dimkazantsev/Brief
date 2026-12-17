@@ -17,6 +17,7 @@ let taskFilter=null, mineOnly=false, taskView='list';
 let resultRows=[],resultTask=null;
 let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null,announcementRows=[];
 let recipientAfter=null,recipientChoices=new Map();
+let templateRows=[],templateAfter=null;
 const canPublishEvent=()=>['owner','moderator'].includes(context?.role);
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
@@ -31,7 +32,7 @@ const nameDir=id=>context.directions?.find(d=>d.id===id)?.name||'Направл�
 const niceDate=v=>v?new Date(v).toLocaleString('ru-RU'):'Без срока';
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];eventRows=[];eventCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];eventCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -72,7 +73,7 @@ function renderCalendar(){
  const agenda=i=>'<div class="timeline">'+(grouped[i].map(r=>'<button class="event" data-action="'+itemAction(r)+'" data-id="'+esc(r.id)+'"><time>'+esc(timeOf(r.at))+'</time><span class="pin"></span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(r.itemType==='task'?'Срок поручения':kindText(r))+'</small></span></button>').join('')||'<p class="empty">Нет дел на этой странице.</p>')+'</div>';
  const range=days[0].toLocaleDateString('ru-RU',{day:'numeric',month:'short'})+' — '+days[6].toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'});
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
- root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
+ root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="ghost" data-action="event-templates">Шаблоны</button><button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
  <div class="calendar-layout"><section class="panel"><div class="week-toolbar"><h2>${esc(range)}</h2><div class="controls"><button class="square" data-action="week" data-offset="-1" aria-label="Предыдущая неделя">${I('left')}</button><button class="ghost" data-action="today">Сегодня</button><button class="square" data-action="week" data-offset="1" aria-label="Следующая неделя">${I('chev')}</button></div></div>
  <div class="week-grid">${days.map((d,i)=>'<div class="day-col '+(dayIndex===i?'active':'')+'"><button class="day-select" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong></button>'+ (grouped[i].map(card).join('')||'<div class="day-empty">Нет дел</div>')+'</div>').join('')}</div>
  <div class="week-mobile"><div class="mobile-days">${days.map((d,i)=>'<button class="'+(dayIndex===i?'active':'')+'" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong><span>'+grouped[i].length+'</span></button>').join('')}</div>${agenda(dayIndex)}</div>
@@ -143,9 +144,23 @@ function editEvent(r){
  const local=v=>{const d=new Date(v);return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};
  showDialog('Изменить событие','<form class="form" id="change-event" data-id="'+esc(r.id)+'" data-version="'+esc(r.version)+'" data-kind="'+esc(r.kind)+'"><p class="small">Записи участников сохраняются. Для консультации появится новое объявление.</p><label>Название<input class="input-full" name="title" required minlength="2" maxlength="150" value="'+esc(r.title)+'"></label><label>Начало<input class="input-full" name="start" type="datetime-local" required value="'+esc(local(r.starts_at))+'"></label><label>Окончание<input class="input-full" name="end" type="datetime-local" required value="'+esc(local(r.ends_at))+'"></label><label>Место<input class="input-full" name="location" maxlength="150" value="'+esc(r.location)+'"></label><label>Количество мест<input class="input-full" name="capacity" type="number" min="1" max="2147483647" step="1" value="'+esc(r.capacity??'')+'"></label><label>Описание<textarea name="description" maxlength="1000">'+esc(r.description)+'</textarea></label><button class="btn" type="submit">Сохранить изменения</button></form>');
 }
-function createEvent(){
+async function eventTemplates(after=null){
+ if(!canPublishEvent())return;
+ const page=await call('work/event-templates',{after,pageSize:20});
+ if(!Array.isArray(page))throw Error('Invalid template page');
+ templateRows=page;templateAfter=after;
+ showDialog('Шаблоны мероприятий','<p class="small">Шаблон заполняет форму. Событие публикуется отдельно.</p>'+page.map(t=>'<div class="row"><div style="min-width:0;overflow-wrap:anywhere"><strong>'+esc(t.title)+'</strong><p class="small">'+esc(t.duration_minutes)+' мин.</p></div><div class="actions"><button class="ghost" data-action="use-template" data-id="'+esc(t.id)+'">Выбрать</button><button class="ghost" data-action="archive-template" data-id="'+esc(t.id)+'">В архив</button></div></div>').join('')+(page.length?'':'<p class="empty">Нет шаблонов.</p>')+'<div class="actions">'+(after?'<button class="ghost" data-action="event-templates">Первая страница</button>':'')+(page.length===20?'<button class="ghost" data-action="next-templates">Еще шаблоны</button>':'')+'<button class="btn" data-action="new-template">Новый шаблон</button></div>');
+}
+function newTemplate(){
+ showDialog('Новый шаблон','<form class="form" id="save-event-template" data-id="'+crypto.randomUUID()+'"><label>Тип<select class="field" name="kind"><option value="event">Мероприятие</option><option value="consultation">Консультация</option></select></label><label>Название<input class="input-full" name="title" minlength="2" maxlength="150" required></label><label>Продолжительность в минутах<input class="input-full" name="durationMinutes" type="number" min="1" max="1440" step="1" value="60" required></label><label>Место<input class="input-full" name="location" maxlength="150"></label><label>Количество мест<input class="input-full" name="capacity" type="number" min="1" max="2147483647" step="1"></label><label>Описание<textarea name="description" maxlength="1000"></textarea></label><button class="btn" type="submit">Сохранить шаблон</button></form>');
+}
+function createEvent(template=null){
  if(!canPublishEvent())return;
  showDialog('Новое событие','<form class="form" id="create-event" data-id="'+crypto.randomUUID()+'"><p class="small">Событие увидят все активные внутренние участники вуза. Для консультации автоматически создается объявление.</p><label>Тип<select class="field" name="kind"><option value="event">Мероприятие</option><option value="consultation">Консультация</option></select></label><label>Название<input class="input-full" name="title" required minlength="2" maxlength="150"></label><label>Начало<input class="input-full" name="start" type="datetime-local" required></label><label>Окончание<input class="input-full" name="end" type="datetime-local" required></label><label>Место<input class="input-full" name="location" maxlength="150"></label><label>Количество мест (необязательно)<input class="input-full" name="capacity" type="number" min="1" max="2147483647" step="1"></label><label>Описание<textarea name="description" maxlength="1000"></textarea></label><button class="btn" type="submit">Опубликовать событие</button></form>');
+ if(template){
+  const f=$('#create-event');for(const k of ['kind','title','location','description','capacity'])f.elements[k].value=template[k]??'';
+  f.dataset.duration=String(template.duration_minutes);
+ }
 }
 async function load(){
  if(!active())return;
@@ -233,6 +248,11 @@ async function history(row,append=false){
  showDialog(row.title,detailTabs(row,'history')+ (historyRows.length?historyRows.map(x=>'<div class="comment"><div><strong>'+esc(actions[x.action]||x.action)+'</strong><p>'+esc(x.actor_name)+'</p>'+(x.reason?'<p>'+esc(x.reason)+'</p>':'')+'<small>'+esc(niceDate(x.created_at))+'</small></div></div>').join(''):'<p class="empty">История пока пуста.</p>')+(page.length===20?'<button class="ghost" data-action="more-history">Еще события</button>':''));
 }
 document.addEventListener('change',e=>{
+ const eventForm=e.target.closest('#create-event');
+ if(eventForm&&e.target.name==='start'&&eventForm.dataset.duration){
+  const start=new Date(e.target.value),end=new Date(+start+Number(eventForm.dataset.duration)*60000);
+  if(Number.isFinite(+end))eventForm.elements.end.value=new Date(+end-end.getTimezoneOffset()*60000).toISOString().slice(0,16);
+ }
  const noticeForm=e.target.closest('#create-announcement');
  if(noticeForm){
   if(e.target.name==='audience'){$('#recipient-picker').hidden=e.target.value!=='selected';return}
@@ -288,6 +308,12 @@ document.addEventListener('click',e=>{
   if(route==='calendar'&&(a==='event-first'||a==='event-next')){eventCursor=a==='event-next'?eventRows.at(-1)?.id:null;await load();return}
   if(route==='calendar'&&a==='event-detail'){const r=eventRows.find(r=>r.id===b.dataset.id);if(r)eventDetail(r);return}
   if(route==='calendar'&&a==='create-event'){createEvent();return}
+  if(route==='calendar'&&a==='event-templates'){await eventTemplates();return}
+  if(route==='calendar'&&a==='next-templates'){await eventTemplates(templateRows.at(-1)?.id);return}
+  if(route==='calendar'&&a==='new-template'){newTemplate();return}
+  if(route==='calendar'&&a==='use-template'){const t=templateRows.find(x=>x.id===b.dataset.id);if(t)createEvent(t);return}
+  if(route==='calendar'&&a==='archive-template'){const t=templateRows.find(x=>x.id===b.dataset.id);if(t)showDialog('Перенести шаблон в архив?','<p>'+esc(t.title)+'</p><p class="small">Опубликованные события не изменятся.</p><button class="btn" data-action="confirm-archive-template" data-id="'+esc(t.id)+'">В архив</button>');return}
+  if(route==='calendar'&&a==='confirm-archive-template'){await call('work/archive-event-template',{templateId:b.dataset.id});await eventTemplates(templateAfter);return}
   if(route==='calendar'&&a==='change-event'){const r=eventRows.find(x=>x.id===b.dataset.id);if(r&&canPublishEvent())editEvent(r);return}
   if(route==='calendar'&&a==='confirm-cancel-event'){const r=eventRows.find(x=>x.id===b.dataset.id);if(r&&canPublishEvent())showDialog('Отменить событие?','<p>Записи участников сохранятся в истории. Новая запись будет закрыта.</p><button class="btn" data-action="cancel-event" data-id="'+esc(r.id)+'" data-version="'+esc(r.version)+'">Подтвердить отмену</button>');return}
   if(route==='calendar'&&a==='cancel-event'){await call('work/cancel-event',{eventId:b.dataset.id,version:Number(b.dataset.version)});modal.close();await load();notice('Событие отменено');return}
@@ -318,9 +344,10 @@ document.addEventListener('click',e=>{
 });
 modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 document.addEventListener('submit',e=>{
- const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event'].includes(f.id))return;e.preventDefault();
+ const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event','save-event-template'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
  void exclusive(async()=>{
+  if(f.id==='save-event-template'){await call('work/save-event-template',{templateId:f.dataset.id,kind:get('kind'),title:get('title'),description:get('description'),location:get('location'),capacity:get('capacity')?Number(get('capacity')):null,durationMinutes:Number(get('durationMinutes'))});await eventTemplates();notice('Шаблон сохранен');return}
   if(f.id==='create-announcement'){const recipients=get('audience')==='selected'?[...recipientChoices.keys()]:null;if(recipients&&!recipients.length){notice('Выберите хотя бы одного адресата');return}await call('work/create-announcement',{announcementId:f.dataset.id,title:get('title'),description:get('description'),recipients});recipientChoices.clear();cursor=null;modal.close();await load();notice('Объявление опубликовано');return}
    if(f.id==='create-event'||f.id==='change-event'){
     const start=new Date(get('start')),end=new Date(get('end'));

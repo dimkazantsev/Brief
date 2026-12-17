@@ -22,6 +22,9 @@ const ROUTES: &[&str] = &[
     "calendar",
     "events",
     "create-event",
+    "event-templates",
+    "save-event-template",
+    "archive-event-template",
     "signup-event",
     "withdraw-event",
     "event-participants",
@@ -215,6 +218,35 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             "signup_calendar_event",
             json!({"o":org,"e":field(body,"eventId")}),
         ),
+        "event-templates" if cursor(body) => (
+            "event_template_page",
+            json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
+        ),
+        "archive-event-template" if uuid(field(body, "templateId")) => (
+            "archive_event_template",
+            json!({"o":org,"t":field(body,"templateId")}),
+        ),
+        "save-event-template" if uuid(field(body, "templateId")) && text(title, 2, 150) => {
+            let kind = field(body, "kind");
+            let description = body.get("description")?.as_str()?;
+            let location = body.get("location")?.as_str()?;
+            let minutes = body.get("durationMinutes")?.as_u64()?;
+            let capacity = match body.get("capacity") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().filter(|n| (1..=2_147_483_647).contains(n))?),
+            };
+            if !matches!(kind, "event" | "consultation")
+                || !(1..=1440).contains(&minutes)
+                || description.chars().count() > 1000
+                || location.chars().count() > 150
+            {
+                return None;
+            }
+            (
+                "save_event_template",
+                json!({"o":org,"t":field(body,"templateId"),"k":kind,"n":title,"descr":description,"place":location,"places":capacity,"minutes":minutes}),
+            )
+        }
         "cancel-event" if uuid(field(body, "eventId")) => (
             "cancel_calendar_event",
             json!({"o":org,"e":field(body,"eventId"),"expected":version(body,"version")?}),
@@ -424,6 +456,16 @@ mod tests {
         let mut invalid = b;
         invalid["description"] = json!("x".repeat(2001));
         assert!(payload("/api/work/create-announcement", &invalid).is_none());
+    }
+    #[test]
+    fn event_templates_validate_duration_and_identity() {
+        let mut b = json!({"orgId":O,"templateId":A,"kind":"event","title":"QA template","description":"","location":"","durationMinutes":60,"userId":B});
+        let (rpc, data) = payload("/api/work/save-event-template", &b).unwrap();
+        assert_eq!(rpc, "save_event_template");
+        assert_eq!(data["minutes"], 60);
+        assert!(data.get("userId").is_none());
+        b["durationMinutes"] = json!(1441);
+        assert!(payload("/api/work/save-event-template", &b).is_none());
     }
     #[test]
     fn event_lifecycle_requires_version() {
