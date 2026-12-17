@@ -245,6 +245,53 @@ export async function browsers({dir, origin, port, running, check}) {
         check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth <= innerWidth+1',args:[]},'announcement width'),'Announcement overflow');
         await workNav('tasks');
       },
+      async workCalendarGeometry() {
+        for(const route of ['calendar','announcements']){
+          if(route==='calendar')await workNav('calendar');
+          else {
+            await workNav('home');
+            const entry=await element("//*[@id='work']//button[@data-route='announcements']",'announcements entry');
+            await run('/execute/sync',{script:"document.querySelector('#work button[data-route=announcements]').scrollIntoView({block:'center',inline:'nearest'})",args:[]},'center announcements');
+            await run(entry+'/click',{},'open announcements');
+            await workReady();
+          }
+          try{
+            for(const w of [320,393,768,1024,1440]){
+              await run('/goog/cdp/execute',{cmd:'Emulation.setDeviceMetricsOverride',params:{width:w,height:900,deviceScaleFactor:1,mobile:false}},'calendar viewport '+w);
+              const dimensions=await run('/execute/sync',{script:"const r=document.querySelector('#work');return {width:innerWidth,scroll:document.documentElement.scrollWidth,root:r.scrollWidth,client:r.clientWidth}",args:[]},'calendar geometry '+route+' '+w);
+              check(dimensions.width===w&&dimensions.scroll<=w+1&&dimensions.root<=dimensions.client+1,'Calendar geometry '+route+' '+w+' '+JSON.stringify(dimensions));
+              if(w===393||w===1440){
+                await run('/execute/sync',{script:"scrollTo(0,0)",args:[]},'calendar screenshot top');
+                const shot=await run('/goog/cdp/execute',{cmd:'Page.captureScreenshot',params:{format:'jpeg',quality:65,fromSurface:true}},'calendar visual evidence');
+                check(typeof shot.data==='string'&&shot.data.length>0&&shot.data.length<300000,'Invalid QA screenshot');
+                const parts=shot.data.match(/.{1,8000}/g);
+                for(let i=0;i<parts.length;i++)console.log('BRIEF_QA_IMAGE '+route+'-'+w+' '+i+'/'+parts.length+' '+parts[i]);
+              }
+            }
+          }finally{
+            await run('/goog/cdp/execute',{cmd:'Emulation.clearDeviceMetricsOverride',params:{}},'restore viewport');
+          }
+        }
+        await workNav('tasks');
+        console.log('PASS connected calendar and announcements geometry at 320, 393, 768, 1024, 1440');
+      },
+      async workCalendarRecovery(){
+        await workNav('tasks');
+        await run('/goog/cdp/execute',{cmd:'Network.enable',params:{}},'enable calendar network test');
+        await run('/goog/cdp/execute',{cmd:'Network.setBlockedURLs',params:{urls:['*/api/work/events']}},'block calendar events read');
+        try{
+          await workNav('calendar');
+          await see('Не удалось загрузить данные. Повторите загрузку.');
+          check(await run('/execute/sync',{script:"return !document.querySelector('#work [data-action=event-detail],#work [data-action=detail]')",args:[]},'calendar no stale cards'),'Stale cards after calendar read failure');
+        }finally{
+          await run('/goog/cdp/execute',{cmd:'Network.setBlockedURLs',params:{urls:[]}},'restore calendar network');
+        }
+        await button('Повторить загрузку');
+        await workReady();
+        await element("//*[@id='work']//*[contains(@class,'calendar-layout')]",'restored calendar');
+        await workNav('tasks');
+        console.log('PASS calendar read failure and retry');
+      },
       async workFilterBoard(title) {
         await run(await element("//button[@data-action='filter' and @data-filter='done']",'completed filter')+'/click',{},'completed filter');
         await element("//button[@data-action='filter' and @data-filter='done' and @aria-pressed='true']",'completed selected');

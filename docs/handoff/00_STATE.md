@@ -1,6 +1,14 @@
 # 00. Фактическое состояние БРИФ
 
 
+## QA 0.9.19 / подтверждено
+SHA c64c73655ac033e8f73d86c4d221bc2ebe87ba1f, [Rust/Chrome](https://github.com/dimkazantsev/Brief/actions/runs/50037141162), [Check](https://github.com/dimkazantsev/Brief/actions/runs/50037141489), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/50037141094) success. Rust 28/28, publication replay, audience conflict, immutable receipt after cancellation PASS. Vercel READY https://brief-66ey6yg5s-richard-alabama-3123.vercel.app/, точный SHA, HTML/CSS/WASM/config HTTP 200, release 0.9.19, registrationEnabled=false.
+
+## Кандидат 0.9.20 / RUST-04a актуальность карточек и приемка
+Миграция 026 без новых таблиц: точечное чтение текущего события и объявления с проверкой организации, личности, публикации и адресатов. Rust маршруты проверяют UUID; не требуется полная загрузка недели. При открытии карточки читается текущая версия, скрытая или отсутствующая запись не показывается, курсор сбрасывается при повторе чтения. Старое уведомление очищается, сетевой отказ календаря закрывает устаревшую карточку. Добавлены API проверки отмены, версии, чужой организации и адресного объявления, реальный сценарий сетевого отказа, геометрия календаря/объявлений на 5 ширинах и сбор 4 снимков на синтетических данных. CSS прежний. CI и визуальный осмотр обязательны. Официальный источник расписания повторно проверен: поиск индексирует раздел, открытие раздела и страницы группы возвращает недоступность; документированного публичного API не подтверждено. Внешняя доставка и автоматическое получение расписания не реализованы. Production выключен. Только RUST-04a.
+
+
+
 ## QA 0.9.18 / подтверждено
 SHA 10e17c3d2cb2b00abf256a225a2df930e606606f, [Rust/Chrome](https://github.com/dimkazantsev/Brief/actions/runs/50035955938), [Check](https://github.com/dimkazantsev/Brief/actions/runs/50035955994), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/50035955902) success. Rust 28/28, reminders/settings/version/replay/browser receipt/withdrawal/cancellation PASS. Vercel READY https://brief-85ig8wkd9-richard-alabama-3123.vercel.app/ точный SHA, HTML/CSS/WASM/config HTTP 200, регистрация выключена.
 

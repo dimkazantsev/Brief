@@ -196,7 +196,7 @@ function createEvent(template=null){
 async function load(){
  try{await loadPage()}catch(e){
   if(active()&&available.has(route)&&![401,403].includes(e.status)){
-   rows=[];eventRows=[];lessonRows=[];announcementRows=[];markRoute();
+   rows=[];eventRows=[];lessonRows=[];announcementRows=[];modal.close();markRoute();
    root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+({home:'Мой день',projects:'Проекты',tasks:'Поручения',calendar:'Календарь',announcements:'Объявления'}[route])+'</h1></div></div><section class="panel"><p role="alert">Не удалось загрузить данные. Повторите загрузку.</p><button class="ghost" data-action="reload">Повторить загрузку</button></section>';
   }
   throw e;
@@ -333,7 +333,7 @@ async function mutate(taskId,action,reason,result=null){
 async function exclusive(fn){
  if(busy||!active())return;
  busy=true;
- if(['home','projects','tasks'].includes(route))clearNotice();
+ if(available.has(route))clearNotice();
  root.setAttribute('aria-busy','true');
  const controls=[...document.querySelectorAll('button')].filter(b=>!b.disabled);
  for(const b of controls)b.disabled=true;
@@ -348,10 +348,15 @@ document.addEventListener('click',e=>{
  if(!modal.open)pendingFocus={action:a,id:b.dataset.id,route:b.dataset.route,element:b};
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){if(!available.has(b.dataset.route))return;if(['home','projects','tasks'].includes(b.dataset.route))clearNotice();route=b.dataset.route;selected=null;selectedProject=null;dialogTask=null;cursor=null;taskFilter=null;mineOnly=b.dataset.mine==='true';reviewOnly=false;directionFilter=null;if(route==='calendar'){weekOffset=0;eventCursor=null;lessonCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
-  if(a==='reload'){await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;clearNotice();route=b.dataset.route;selected=null;selectedProject=null;dialogTask=null;cursor=null;taskFilter=null;mineOnly=b.dataset.mine==='true';reviewOnly=false;directionFilter=null;if(route==='calendar'){weekOffset=0;eventCursor=null;lessonCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
+  if(a==='reload'){if(route==='calendar'||route==='announcements'){cursor=null;eventCursor=null;lessonCursor=null}await load();return}
   if(route==='announcements'&&(a==='first'||a==='next')){cursor=a==='next'?announcementRows.at(-1)?.id:null;await load();return}
-  if(route==='announcements'&&a==='announcement-detail'){const r=announcementRows.find(x=>x.id===b.dataset.id);if(r)announcementDetail(r);return}
+  if(route==='announcements'&&a==='announcement-detail'){
+   const id=b.dataset.id,page=await call('work/announcement-detail',{announcementId:id});
+   if(!Array.isArray(page))throw Error('Invalid announcement detail');
+   if(!page.length){modal.close();cursor=null;await load();notice('Объявление обновлено или больше недоступно');return}
+   const r=page[0];announcementRows=announcementRows.map(x=>x.id===id?r:x);announcementDetail(r);return
+  }
   if(route==='announcements'&&a==='create-announcement'){createAnnouncement();return}
   if(route==='announcements'&&a==='more-recipients'){await loadRecipients();return}
   if(route==='announcements'&&a==='first-recipients'){recipientAfter=null;await loadRecipients();return}
@@ -363,7 +368,12 @@ document.addEventListener('click',e=>{
   if(route==='calendar'&&(a==='lesson-first'||a==='lesson-next')){lessonCursor=a==='lesson-next'?lessonRows.at(-1)?.id:null;await load();return}
   if(route==='calendar'&&a==='lesson-detail'){const r=lessonRows.find(x=>x.id===b.dataset.id);if(r)showDialog(r.title,'<p>'+esc(niceDate(r.starts_at))+' · '+esc(niceDate(r.ends_at))+'</p><p>'+esc(r.location)+'</p><p class="small">'+esc(r.group_name)+'</p><p class="small">Источник: расписание АлтГУ, проверенный ручной импорт.</p>');return}
   if(route==='calendar'&&a==='import-timetable'){if(canPublishEvent())timetableImport();return}
-  if(route==='calendar'&&a==='event-detail'){const r=eventRows.find(r=>r.id===b.dataset.id);if(r)eventDetail(r);return}
+  if(route==='calendar'&&a==='event-detail'){
+   const id=b.dataset.id, page=await call('work/event-detail',{eventId:id});
+   if(!Array.isArray(page))throw Error('Invalid event detail');
+   if(!page.length){modal.close();eventCursor=null;await load();notice('Событие больше недоступно');return}
+   const r=page[0];eventRows=eventRows.map(x=>x.id===id?r:x);eventDetail(r);return
+  }
   if(['home','calendar'].includes(route)&&a==='event-reminders'){await eventReminders();return}
   if(['home','calendar'].includes(route)&&a==='next-reminders'){await eventReminders(b.dataset.after);return}
   if(['home','calendar'].includes(route)&&a==='ack-reminder'){

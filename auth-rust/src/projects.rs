@@ -27,6 +27,8 @@ const ROUTES: &[&str] = &[
     "get-timezone",
     "set-timezone",
     "events",
+    "event-detail",
+    "announcement-detail",
     "event-reminders",
     "set-reminder-preference",
     "acknowledge-reminder",
@@ -267,6 +269,14 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
             )
         }
+        "event-detail" if uuid(field(body, "eventId")) => (
+            "calendar_event_detail",
+            json!({"o":org,"e":field(body,"eventId")}),
+        ),
+        "announcement-detail" if uuid(field(body, "announcementId")) => (
+            "announcement_detail",
+            json!({"o":org,"a_id":field(body,"announcementId")}),
+        ),
         "announcements" if cursor(body) => (
             "announcement_page",
             json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,20)?}),

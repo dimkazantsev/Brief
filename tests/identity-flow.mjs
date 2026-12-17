@@ -471,6 +471,8 @@ async function exercise(origin, provider) {
     check(sql("select count(*) from brief.announcement_recipients where org_id='"+orgId+"' and announcement_id='"+privateId+"';",'recipient replay')==='1','Duplicate or changed audience');
     check(!(await student('work/announcements',{orgId})).result.some(x=>x.id===privateId),'Targeted announcement leak');
     await student('work/announcements',{orgId,after:privateId},400);
+    check((await student('work/announcement-detail',{orgId,announcementId:privateId})).result.length===0,'Targeted detail leak');
+    check((await owner('work/announcement-detail',{orgId,announcementId:privateId})).result[0].id===privateId,'Authorized point announcement');
     await student('work/acknowledge-announcement',{orgId,announcementId:privateId},403);
     await owner('work/acknowledge-announcement',{orgId,announcementId:privateId});
     await owner('work/create-announcement',{...privateNotice,announcementId:studentNoticeId,title:'QA student notice',recipients:[studentId]});
@@ -497,6 +499,8 @@ async function exercise(origin, provider) {
     await ui.student.workCalendar('QA calendar deadline');
     await ui.student.workEvent('QA consultation');
     await ui.student.workAnnouncement('QA separate announcement');
+    await ui.student.workCalendarGeometry();
+    await ui.student.workCalendarRecovery();
     check((await student('work/announcements',{orgId})).result.find(x=>x.id===announcementId).acknowledged_at,'UI acknowledgement persisted');
     await ui.student.workMyTasks();
     await ui.student.workFilterBoard('QA UI Task');
@@ -525,6 +529,11 @@ async function exercise(origin, provider) {
     await owner('work/change-event',{...change,capacity:0},400);
     const changed=(await owner('work/change-event',change)).result;
     check(changed.version===2,'Event version');
+    const fresh=(await student('work/event-detail',{orgId,eventId:lifeId})).result;
+    check(fresh.length===1&&fresh[0].version===2&&fresh[0].title===change.title&&fresh[0].registered,'Fresh event point read');
+    check((await student('work/announcement-detail',{orgId,announcementId:lifeId})).result.length===0,'Superseded notice detail hidden');
+    check((await student('work/event-detail',{orgId,eventId:randomUUID()})).result.length===0,'Unknown event point read');
+    await student('work/event-detail',{orgId:randomUUID(),eventId:lifeId},403);
     await owner('work/change-event',change,409);
     const current=(await student('work/announcements',{orgId})).result.find(x=>x.title.includes('QA moved consultation'));
     check(current&&current.id!==lifeId&&current.acknowledged_at===null,'New consultation notice requires acknowledgement');
@@ -534,6 +543,9 @@ async function exercise(origin, provider) {
     await owner('work/cancel-event',{orgId,eventId:lifeId,version:1},409);
     const cancelled=(await owner('work/cancel-event',{orgId,eventId:lifeId,version:2})).result;
     check(cancelled.version===3&&cancelled.cancelled_at,'Cancellation');
+    const cancelledDetail=(await student('work/event-detail',{orgId,eventId:lifeId})).result[0];
+    check(cancelledDetail.version===3&&cancelledDetail.cancelled_at&&!cancelledDetail.can_signup,'Current cancelled detail');
+    console.log('PASS calendar and announcement point reads, scoped audience and current version');
     check((await owner('work/create-event',life)).result===lifeId,'Original publication receipt survives cancellation');
     check(sql("select count(*) from brief.events where org_id='"+orgId+"' and id='"+lifeId+"' and cancelled_at is not null and version=3;",'replay after cancel')==='1','Replay reopened cancelled event');
     console.log('PASS publication replay, audience conflict and immutable receipt after cancellation');
@@ -755,7 +767,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
