@@ -30,7 +30,10 @@ impl Snapshot {
         if self.url != url || self.group != group || now.duration_since(self.fetched) >= REFRESH {
             return None;
         }
-        self.weeks.iter().find(|v| field(v, "week") == week).cloned()
+        self.weeks
+            .iter()
+            .find(|v| field(v, "week") == week)
+            .cloned()
     }
 }
 
@@ -270,8 +273,16 @@ mod tests {
         assert!(snapshot.lookup(&url, &group, "2026-12-14", now).is_some());
         assert!(snapshot.lookup(&url, "Other", "2026-12-14", now).is_none());
         assert!(snapshot.lookup(&url, &group, "2026-12-21", now).is_none());
-        assert!(snapshot.lookup("other", &group, "2026-12-14", now).is_none());
-        assert!(snapshot.lookup(&url, &group, "2026-12-14", now + REFRESH).is_none());
+        assert!(
+            snapshot
+                .lookup("other", &group, "2026-12-14", now)
+                .is_none()
+        );
+        assert!(
+            snapshot
+                .lookup(&url, &group, "2026-12-14", now + REFRESH)
+                .is_none()
+        );
         assert!(prefetch_config(r#"{"group":"QA","source":"https://example.invalid/"}"#).is_none());
     }
 

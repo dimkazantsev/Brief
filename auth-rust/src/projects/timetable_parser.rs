@@ -159,7 +159,20 @@ pub(super) fn campus_weeks(seconds: u64) -> Option<[String; 2]> {
 fn ordinal_date(mut day: u32) -> Option<String> {
     for year in 2000..=2100 {
         let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-        let months = [31, 28 + u32::from(leap), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let months = [
+            31,
+            28 + u32::from(leap),
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
         for (month, days) in months.into_iter().enumerate() {
             if day < days {
                 return Some(format!("{year:04}-{:02}-{:02}", month + 1, day + 1));
