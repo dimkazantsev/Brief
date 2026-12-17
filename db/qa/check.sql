@@ -97,3 +97,5 @@ begin
   end if;
 end $$;
 \echo BRIEF PostgreSQL 17 QA passed
+
+\ir 034_neon_identity_test.sql
