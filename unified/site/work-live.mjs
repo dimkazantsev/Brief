@@ -20,6 +20,7 @@ let modalOrigin=null, pendingFocus=null;
 let taskFilter=null, mineOnly=false, taskView='list', directionFilter=null, reviewOnly=false, selectedProject=null, dialogTask=null;
 let resultRows=[],resultTask=null;
 let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null,announcementRows=[];
+let reminderPage=null;
 let lessonRows=[],lessonCursor=null;
 let recipientAfter=null,recipientChoices=new Map();
 let templateRows=[],templateAfter=null;
@@ -44,7 +45,7 @@ const inputDate=v=>wallDate(v,selectedZone());
 
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();chosenNames.clear();candidateQuery='';modalOrigin=null;pendingFocus=null;selected=null;selectedProject=null;dialogTask=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];reminderPage=null;recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();chosenNames.clear();candidateQuery='';modalOrigin=null;pendingFocus=null;selected=null;selectedProject=null;dialogTask=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else if(e.code==='creation_conflict')notice('Этот идентификатор уже использован. Проверьте существующую запись перед созданием новой.');
@@ -89,7 +90,7 @@ function renderCalendar(){
  const agenda=i=>'<div class="timeline">'+(grouped[i].map(r=>'<button class="event" data-action="'+itemAction(r)+'" data-id="'+esc(r.id)+'"><time>'+esc(timeOf(r.at))+'</time><span class="pin"></span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(r.itemType==='task'?'Срок поручения':kindText(r))+'</small></span></button>').join('')||'<p class="empty">Нет дел на этой странице.</p>')+'</div>';
  const range=days[0].toLocaleDateString('ru-RU',{day:'numeric',month:'short',timeZone:'UTC'})+' — '+days[6].toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
  const zone=selectedZone();
- root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="timezone">Часовой пояс</button><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="ghost" data-action="import-timetable">Импорт расписания</button><button class="ghost" data-action="event-templates">Шаблоны</button><button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
+ root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="event-reminders">Напоминания</button><button class="ghost" data-action="timezone">Часовой пояс</button><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="ghost" data-action="import-timetable">Импорт расписания</button><button class="ghost" data-action="event-templates">Шаблоны</button><button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
  <div class="calendar-layout"><section class="panel"><div class="week-toolbar"><h2>${esc(range)}</h2><div class="controls"><button class="square" data-action="week" data-offset="-1" aria-label="Предыдущая неделя">${I('left')}</button><button class="ghost" data-action="today">Сегодня</button><button class="square" data-action="week" data-offset="1" aria-label="Следующая неделя">${I('chev')}</button></div></div>
  <div class="week-grid">${days.map((d,i)=>'<div class="day-col '+(dayIndex===i?'active':'')+'"><button class="day-select" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getUTCDate()+'</strong></button>'+ (grouped[i].map(card).join('')||'<div class="day-empty">Нет дел</div>')+'</div>').join('')}</div>
  <div class="week-mobile"><div class="mobile-days">${days.map((d,i)=>'<button class="'+(dayIndex===i?'active':'')+'" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getUTCDate()+'</strong><span>'+grouped[i].length+'</span></button>').join('')}</div>${agenda(dayIndex)}</div>
@@ -122,7 +123,7 @@ function renderHome(){
  root.innerHTML=`<div class="page-head home-head"><div><div class="eyebrow"><span class="date-dot"></span> ЛИЧНАЯ ПОВЕСТКА</div><h1>Мой день<span class="heading-point">.</span></h1><p>Все важное из твоих проектов и команды.</p></div><div class="home-head-actions"><button class="ghost" data-action="reload">Обновить</button><button class="btn" data-route="tasks" data-mine="true">Мои задачи</button></div></div>
  <div class="unified-overview"><section class="focus-card"><div class="focus-copy"><span class="focus-label"><i></i> В ФОКУСЕ</span><h2>${esc(next?.title||'Нет активных поручений на этой странице')}</h2><p>${next?esc(niceDate(next.due_at)):'Открой список задач или проектов.'}</p>${action}</div><div class="focus-graphic" aria-hidden="true"><span class="orbit-line orbit-1"></span><span class="orbit-line orbit-2"></span><span class="orbit-line orbit-3"></span><span class="orbit-bead bead1"></span><span class="orbit-bead bead2"></span><span class="orbit-bead bead3"></span><span class="orbit-core">${I('task')}</span></div><div class="focus-index">01 <span>/</span> БРИФ</div></section>
  <section class="panel day-summary"><div class="summary-top"><div><div class="eyebrow">МОЯ АКТИВНОСТЬ</div><h2>Личный обзор</h2></div></div><div class="summary-numbers"><button data-route="tasks" data-mine="true"><b>${rows.length}</b><span>поручений на странице</span>${I('chev')}</button><button data-route="tasks" data-mine="true"><b>${unfinished.length}</b><span>активных на странице</span>${I('chev')}</button><button data-route="tasks" data-mine="true"><b>${done}</b><span>завершено на странице</span>${I('chev')}</button></div><div class="summary-foot">Показатели только по первой странице, без оценки общей продуктивности.</div></section></div>
- <div class="home-main"><section class="panel day-tasks"><div class="panel-head"><h2>Мои поручения</h2><button class="text-btn" data-route="tasks">Все задачи</button></div>${rows.map(row=>'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button>'+badge(row.state)+'</div>').join('')||'<p class="empty">Нет записей.</p>'}</section><section class="panel panel-pad"><h2>Сегодня</h2><p class="muted">Календарь и объявления доступны. Мессенджер пока не подключен.</p><div class="actions"><button class="ghost" data-route="calendar">Календарь</button><button class="ghost" data-route="announcements">Объявления</button></div></section></div>`;
+ <div class="home-main"><section class="panel day-tasks"><div class="panel-head"><h2>Мои поручения</h2><button class="text-btn" data-route="tasks">Все задачи</button></div>${rows.map(row=>'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button>'+badge(row.state)+'</div>').join('')||'<p class="empty">Нет записей.</p>'}</section><section class="panel panel-pad"><h2>Сегодня</h2><p class="muted">Календарь и объявления доступны. Мессенджер пока не подключен.</p><div class="actions"><button class="ghost" data-route="calendar">Календарь</button><button class="ghost" data-route="announcements">Объявления</button><button class="ghost" data-action="event-reminders">Напоминания</button></div>${reminderPage?reminderPage.items.slice(0,3).map(r=>'<div class="row"><div class="row-main"><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(niceDate(r.starts_at))+'</small></div></div>').join('')||'<p class="small muted">Нет актуальных напоминаний.</p>':'<p class="small muted">Напоминания можно проверить отдельно.</p>'}</section></div>`;
 }
 function renderAnnouncements(){
  const list=announcementRows.map(r=>'<button class="news-item" data-action="announcement-detail" data-id="'+esc(r.id)+'"><span class="iconbox">'+I('flag')+'</span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(niceDate(r.created_at))+' · '+(r.acknowledged_at?'Ознакомление подтверждено':r.can_acknowledge?'Требуется ознакомление':'Просмотр')+'</small></span></button>').join('');
@@ -150,6 +151,15 @@ async function loadRecipients(){
 }
 function timetableImport(){
  showDialog('Импорт расписания','<form class="form" id="import-timetable"><p class="small">Сверьте полную неделю с <a href="https://www.asu.ru/timetable/students/" target="_blank" rel="noopener noreferrer">официальным расписанием АлтГУ</a>. Время кампуса Asia/Barnaul. Повторный импорт заменяет активные занятия выбранной группы и недели. Не вводите имена или контакты.</p><label>Группа<input class="input-full" name="group" maxlength="80" required></label><label>Понедельник недели<input class="input-full" name="week" type="date" required></label><label>Занятия (день 1–7, начало, конец, название, аудитория; разделитель TAB)<textarea name="entries" required maxlength="12000" placeholder="1&#9;09:00&#9;10:30&#9;Название занятия&#9;Аудитория"></textarea></label><label><input type="checkbox" name="confirmed" required>Подтверждаю полноту недели</label><button class="btn" type="submit">Импортировать</button></form>');
+}
+async function eventReminders(after=null){
+ const page=await call('work/event-reminders',{after,pageSize:20});
+ if(!page||!Array.isArray(page.items))throw Error('Invalid reminder page');
+ reminderPage=page;
+ const settings=[ [0,'Отключены'],[15,'За 15 минут'],[60,'За час'],[1440,'За сутки'] ];
+ const options=settings.map(([m,label])=>'<option value="'+m+'" '+(page.minutes===m?'selected':'')+'>'+label+'</option>').join('');
+ const items=page.items.map(r=>'<div class="row"><span class="row-main"><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(niceDate(r.starts_at))+' · '+esc(r.location||'Место не указано')+'</small></span><button class="ghost" data-action="ack-reminder" data-id="'+esc(r.id)+'" data-version="'+esc(r.version)+'">Прочитано</button></div>').join('');
+ showDialog('Напоминания','<p class="small muted">О событиях, на которые вы записаны. Показываются при открытии БРИФ и обновлении. Внешние уведомления не отправляются.</p><form class="form" id="reminder-preference"><label>Напоминать<select class="field" name="minutes">'+options+'</select></label><button class="btn" type="submit">Сохранить настройку</button></form>'+items+(items?'':'<p class="empty">Нет актуальных напоминаний.</p>')+'<div class="actions">'+(after?'<button class="ghost" data-action="event-reminders">Первая страница</button>':'')+(page.items.length===20?'<button class="ghost" data-action="next-reminders" data-after="'+esc(page.items.at(-1).id)+'">Еще напоминания</button>':'')+'</div>');
 }
 function eventDetail(r){
  showDialog(r.title,'<p class="eyebrow">'+(r.kind==='consultation'?'Консультация':'Мероприятие')+'</p><p>'+esc(niceDate(r.starts_at))+' — '+esc(niceDate(r.ends_at))+'</p><p style="overflow-wrap:anywhere">'+esc(r.location||'Место не указано')+'</p><p class="detail-text" style="overflow-wrap:anywhere">'+esc(r.description||'Описание не указано')+'</p>'+(r.has_announcement?'<p class="pill">Объявление создано</p>':'')+'<p class="muted">Записано '+esc(r.signup_count)+(r.capacity==null?' (без ограничения)':' из '+esc(r.capacity))+'</p>'+(r.cancelled_at?'<p class="pill">Событие отменено</p>':r.registered?'<p class="pill">Вы записаны</p>'+(r.can_signup?'<button class="ghost" data-action="confirm-withdraw-event" data-id="'+esc(r.id)+'">Отменить запись</button>':''):r.can_signup?(r.capacity!=null&&r.signup_count>=r.capacity?'<p class="muted">Свободных мест нет</p>':'<button class="btn" data-action="signup-event" data-id="'+esc(r.id)+'">Записаться</button>'):'')+(canPublishEvent()?'<div class="actions"><button class="ghost" data-action="event-participants" data-id="'+esc(r.id)+'">Участники</button></div>':'')+(canPublishEvent()&&!r.cancelled_at&&Date.parse(r.starts_at)>Date.now()?'<div class="actions"><button class="ghost" data-action="change-event" data-id="'+esc(r.id)+'">Изменить</button><button class="ghost" data-action="confirm-cancel-event" data-id="'+esc(r.id)+'">Отменить событие</button></div>':''));
@@ -204,7 +214,10 @@ async function loadPage(){
   if(!Array.isArray(tasks)||!Array.isArray(events)||!Array.isArray(lessons))throw Error('Invalid calendar page');
   rows=tasks;eventRows=events;lessonRows=lessons;render();return;
  }
- rows=route==='home'?await call('work/tasks',{mine:true,pageSize:10}):await call('work/'+route,args);
+ if(route==='home'){
+  const [tasks,reminders]=await Promise.all([call('work/tasks',{mine:true,pageSize:10}),call('work/event-reminders',{pageSize:3}).catch(e=>{if([401,403].includes(e.status))throw e;return null})]);
+  rows=tasks;reminderPage=reminders;
+ }else rows=await call('work/'+route,args);
  if(!Array.isArray(rows))throw Error('Invalid page');
  render();
 }
@@ -351,6 +364,13 @@ document.addEventListener('click',e=>{
   if(route==='calendar'&&a==='lesson-detail'){const r=lessonRows.find(x=>x.id===b.dataset.id);if(r)showDialog(r.title,'<p>'+esc(niceDate(r.starts_at))+' · '+esc(niceDate(r.ends_at))+'</p><p>'+esc(r.location)+'</p><p class="small">'+esc(r.group_name)+'</p><p class="small">Источник: расписание АлтГУ, проверенный ручной импорт.</p>');return}
   if(route==='calendar'&&a==='import-timetable'){if(canPublishEvent())timetableImport();return}
   if(route==='calendar'&&a==='event-detail'){const r=eventRows.find(r=>r.id===b.dataset.id);if(r)eventDetail(r);return}
+  if(['home','calendar'].includes(route)&&a==='event-reminders'){await eventReminders();return}
+  if(['home','calendar'].includes(route)&&a==='next-reminders'){await eventReminders(b.dataset.after);return}
+  if(['home','calendar'].includes(route)&&a==='ack-reminder'){
+   try{await call('work/acknowledge-reminder',{eventId:b.dataset.id,version:Number(b.dataset.version)})}
+   catch(e){if(e.status!==409)throw e;notice('Событие изменилось. Напоминания обновлены.')}
+   await eventReminders();if(route==='home')render();return
+  }
   if(route==='calendar'&&a==='timezone'){timezoneDialog();return}
   if(route==='calendar'&&a==='create-event'){createEvent();return}
   if(route==='calendar'&&a==='event-templates'){await eventTemplates();return}
@@ -424,9 +444,10 @@ document.addEventListener('keydown',e=>{
  }
 });
 document.addEventListener('submit',e=>{
- const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event','save-event-template','set-timezone','import-timetable'].includes(f.id))return;e.preventDefault();
+ const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event','save-event-template','set-timezone','import-timetable','reminder-preference'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
  void exclusive(async()=>{
+  if(f.id==='reminder-preference'){await call('work/set-reminder-preference',{minutes:Number(get('minutes'))});await eventReminders();if(route==='home')render();return}
   if(f.id==='import-timetable'){
    const entries=String(data.get('entries')||'').split(/\r?\n/).filter(l=>l.trim()).map(l=>{const [day,start,end,title,location='',...extra]=l.split('\t');return {day:Number(day),start:start?.trim(),end:end?.trim(),title:title?.trim(),location:location.trim(),extra:extra.length}});
    if(!data.get('confirmed')||!entries.length||entries.length>40||entries.some(x=>x.extra||!Number.isInteger(x.day)||x.day<1||x.day>7||!x.title||!x.start||!x.end)){notice('Проверьте строки и полноту недели. До 40 занятий.');return}

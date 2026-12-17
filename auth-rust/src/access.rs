@@ -189,6 +189,7 @@ pub(super) async fn handle(
                 | "change_calendar_event"
                 | "cancel_calendar_event"
                 | "save_event_template"
+                | "acknowledge_event_reminder"
         ) && field(&r.body, "code") == "40001"
         {
             return error(409, "stale_version");

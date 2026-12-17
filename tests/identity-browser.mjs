@@ -202,6 +202,21 @@ export async function browsers({dir, origin, port, running, check}) {
         check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth<=innerWidth+1',args:[]},'calendar width'),'Calendar overflow');
         await workNav('tasks');
       },
+      async workReminder(title,id) {
+        await workNav('home');
+        await see(title);
+        const entry=await element("//*[@id='work']//button[@data-action='event-reminders']",'reminders entry');
+        await run('/execute/sync',{script:"document.querySelector('#work button[data-action=event-reminders]').scrollIntoView({block:'center',inline:'nearest'})",args:[]},'center reminder entry');
+        await run(entry+'/click',{},'open reminders');
+        await workReady();
+        await element("//dialog[@open]//strong[.='"+title+"']",'due reminder');
+        const ack=await element("//dialog[@open]//button[@data-action='ack-reminder' and @data-id='"+id+"']",'reminder receipt');
+        await run(ack+'/click',{},'acknowledge reminder');
+        await workReady();
+        check(await run('/execute/sync',{script:"return ![...document.querySelectorAll('dialog [data-action=ack-reminder]')].some(b=>b.dataset.id===arguments[0])",args:[id]},'reminder removed'),'Reminder still present');
+        await button('Закрыть');
+        await workReady();
+      },
       async workEvent(title) {
         await workNav('calendar');
         await workReady();

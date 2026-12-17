@@ -27,6 +27,9 @@ const ROUTES: &[&str] = &[
     "get-timezone",
     "set-timezone",
     "events",
+    "event-reminders",
+    "set-reminder-preference",
+    "acknowledge-reminder",
     "create-event",
     "event-templates",
     "save-event-template",
@@ -166,6 +169,21 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
         "task-detail" if uuid(task) => (
             "filtered_task_page_v2",
             json!({"o":org,"page_size":1,"task_id_filter":task}),
+        ),
+        "event-reminders" if cursor(body) => (
+            "event_reminder_page",
+            json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
+        ),
+        "set-reminder-preference" => {
+            let minutes = body.get("minutes")?.as_u64()?;
+            if !matches!(minutes, 0 | 15 | 60 | 1440) {
+                return None;
+            }
+            ("set_event_reminder_preference", json!({"o":org,"minutes":minutes}))
+        }
+        "acknowledge-reminder" if uuid(field(body, "eventId")) => (
+            "acknowledge_event_reminder",
+            json!({"o":org,"e":field(body,"eventId"),"expected":version(body,"version")?}),
         ),
         "get-timezone" => ("get_user_timezone", json!({"o":org})),
         "set-timezone" => {
@@ -560,6 +578,20 @@ mod tests {
         assert_eq!(rpc, "import_group_timetable");
         b["entries"] = json!([]);
         assert!(payload("/api/work/import-timetable", &b).is_none());
+    }
+    #[test]
+    fn reminder_routes_validate_preference_and_version() {
+        let mut b = json!({"orgId":O,"minutes":15,"userId":B});
+        let (rpc, data) = payload("/api/work/set-reminder-preference", &b).unwrap();
+        assert_eq!(rpc, "set_event_reminder_preference");
+        assert_eq!(data, json!({"o":O,"minutes":15}));
+        b["minutes"] = json!(16);
+        assert!(payload("/api/work/set-reminder-preference", &b).is_none());
+        let b = json!({"orgId":O,"eventId":A,"version":2,"userId":B});
+        let (rpc, data) = payload("/api/work/acknowledge-reminder", &b).unwrap();
+        assert_eq!(rpc, "acknowledge_event_reminder");
+        assert_eq!(data, json!({"o":O,"e":A,"expected":2}));
+        assert!(payload("/api/work/event-reminders", &json!({"orgId":O,"pageSize":21})).is_none());
     }
     #[test]
     fn timezone_preference_uses_session_identity() {

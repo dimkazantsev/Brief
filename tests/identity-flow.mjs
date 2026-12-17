@@ -537,6 +537,40 @@ async function exercise(origin, provider) {
     check((await student('work/announcements',{orgId})).result.some(x=>x.title.includes('Отмена консультации')&&x.acknowledged_at===null&&!x.event_start),'Cancellation notice');
     check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+lifeId+"' and action='event.cancel';",'cancel audit')==='1','Duplicate cancellation audit');
     console.log('PASS event version, cancellation, retained signup and new consultation notice');
+    const reminderId=randomUUID(),soon=new Date(Math.floor(Date.now()/1000)*1000+600000);
+    const reminderEvent={...signupEvent,eventId:reminderId,title:'QA reminder event',start:stamp(soon),end:stamp(new Date(+soon+3600000)),capacity:2};
+    await owner('work/create-event',reminderEvent);
+    check((await student('work/event-reminders',{orgId})).result.minutes===60,'Reminder default');
+    check(!(await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===reminderId),'No signup no reminder');
+    await student('work/signup-event',{orgId,eventId:reminderId});
+    await student('work/set-reminder-preference',{orgId,minutes:16},400);
+    await student('work/set-reminder-preference',{orgId,minutes:0,userId:ownerId});
+    check((await student('work/event-reminders',{orgId})).result.items.length===0,'Reminders disabled');
+    check((await owner('work/event-reminders',{orgId})).result.minutes===60,'Preference isolated');
+    await student('work/set-reminder-preference',{orgId,minutes:15});
+    check((await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===reminderId&&x.version===1),'Due reminder');
+    await owner('work/acknowledge-reminder',{orgId,eventId:reminderId,version:1},403);
+    await student('work/event-reminders',{orgId:randomUUID()},403);
+    const readReminder={orgId,eventId:reminderId,version:1};
+    const receipts=await Promise.all([1,2].map(()=>student('work/acknowledge-reminder',readReminder)));
+    check(receipts[0].result.seen_at===receipts[1].result.seen_at,'Concurrent reminder replay');
+    check(!(await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===reminderId),'Reminder read hidden');
+    await owner('work/change-event',{...reminderEvent,title:'QA updated reminder',version:1});
+    await student('work/acknowledge-reminder',readReminder,409);
+    check((await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===reminderId&&x.version===2),'New event version reminder');
+    await ui.student.openWork('Мой день');
+    await ui.student.workReminder('QA updated reminder',reminderId);
+    await ui.student.returnRegistration();
+    check(!(await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===reminderId),'Browser reminder acknowledgement persisted');
+    await owner('work/change-event',{...reminderEvent,title:'QA third reminder',version:2});
+    await student('work/withdraw-event',{orgId,eventId:reminderId});
+    check(!(await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===reminderId),'Withdrawal hides reminder');
+    await student('work/signup-event',{orgId,eventId:reminderId});
+    await owner('work/cancel-event',{orgId,eventId:reminderId,version:3});
+    check(!(await student('work/event-reminders',{orgId})).result.items.some(x=>x.id===reminderId),'Cancellation hides reminder');
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+reminderId+"' and action='event.reminder.seen';",'reminder receipt audit')==='2','Duplicate receipt audit');
+    await student('work/set-reminder-preference',{orgId,minutes:60});
+    console.log('PASS event reminders, personal settings, version, replay, browser receipt, withdrawal and cancellation');
     const templateId=randomUUID(),otherTemplateId=randomUUID();
     const tpl={orgId,templateId,kind:'consultation',title:'QA reusable consultation',description:'QA template body',location:'QA room',capacity:2,durationMinutes:60};
     await student('work/save-event-template',tpl,403);
@@ -612,6 +646,8 @@ async function exercise(origin, provider) {
     await student('work/event-participants',{orgId,eventId:signupId},403);
     await student('work/announcements',{orgId},403);
     await student('work/get-timezone',{orgId},403);
+    await student('work/event-reminders',{orgId},403);
+    await student('work/set-reminder-preference',{orgId,minutes:0},403);
     await student('work/timetable',{orgId,start:'2026-12-13T17:00:00Z',end:'2026-12-20T17:00:00Z'},403);
     await student('work/set-timezone',{orgId,zone:'UTC'},403);
     await student('work/acknowledge-announcement',{orgId,announcementId},403);
@@ -710,7 +746,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
