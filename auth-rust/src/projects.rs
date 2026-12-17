@@ -97,7 +97,9 @@ fn safe_link(value: &str) -> bool {
     let host = authority.strip_suffix(":443").unwrap_or(authority);
     !host.is_empty()
         && host.as_bytes()[0].is_ascii_alphanumeric()
-        && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
         && url.scheme() == "https"
         && url.host_str().is_some()
         && url.username().is_empty()
@@ -112,7 +114,8 @@ fn result_fields(body: &Value) -> Option<(&str, &Vec<Value>)> {
     }
     let mut seen = HashSet::new();
     if !links.iter().all(|v| {
-        v.as_str().is_some_and(|link| safe_link(link) && seen.insert(link))
+        v.as_str()
+            .is_some_and(|link| safe_link(link) && seen.insert(link))
     }) {
         return None;
     }
@@ -322,13 +325,25 @@ mod tests {
             assert!(payload("/api/work/submit-result", &invalid).is_none());
         }
         let mut invalid = body.clone();
-        invalid["links"] = json!(["https://example.invalid","https://example.invalid"]);
+        invalid["links"] = json!(["https://example.invalid", "https://example.invalid"]);
         assert!(payload("/api/work/submit-result", &invalid).is_none());
         invalid = body;
         invalid["result"] = json!("x".repeat(2001));
         assert!(payload("/api/work/submit-result", &invalid).is_none());
-        assert!(payload("/api/work/results", &json!({"orgId":O,"taskId":A,"beforeVersion":1})).is_none());
-        assert!(payload("/api/work/results", &json!({"orgId":O,"taskId":A,"pageSize":11})).is_none());
+        assert!(
+            payload(
+                "/api/work/results",
+                &json!({"orgId":O,"taskId":A,"beforeVersion":1})
+            )
+            .is_none()
+        );
+        assert!(
+            payload(
+                "/api/work/results",
+                &json!({"orgId":O,"taskId":A,"pageSize":11})
+            )
+            .is_none()
+        );
     }
     #[test]
     fn task_filters_are_typed_and_bounded() {
