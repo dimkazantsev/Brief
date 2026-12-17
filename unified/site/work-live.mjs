@@ -14,7 +14,7 @@ const label=s=>states[s]||'Неизвестный статус';
 const badge=s=>'<span class="pill" data-status="'+esc(label(s))+'">'+esc(label(s))+'</span>';
 let orgId,context,route='home',rows=[],cursor=null,busy=false,selected=null,projects=[],members=[];
 let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
-let taskFilter=null, mineOnly=false, taskView='list';
+let taskFilter=null, mineOnly=false, taskView='list', directionFilter=null, reviewOnly=false, selectedProject=null, dialogTask=null;
 let resultRows=[],resultTask=null;
 let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null,announcementRows=[];
 let lessonRows=[],lessonCursor=null;
@@ -40,7 +40,7 @@ const inputDate=v=>wallDate(v,selectedZone());
 
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;selectedProject=null;dialogTask=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -53,7 +53,9 @@ function projectCard(row){
  const pc=Number.isInteger(row.progress)&&row.progress>=0&&row.progress<=100?row.progress:0;
  return '<button class="panel project-card" data-action="project" data-id="'+esc(row.id)+'"><div class="project-head"><span class="project-symbol">'+I('project')+'</span><div><h3>'+esc(row.title)+'</h3><small>'+esc(nameDir(row.direction_id))+'</small></div>'+I('chev')+'</div><p class="small">'+esc(row.description||'Описание не указано')+'</p><div class="progress-line"><div class="progress" role="progressbar" aria-label="Выполнение доступных поручений" aria-valuenow="'+pc+'" aria-valuemin="0" aria-valuemax="100"><i style="width:'+pc+'%"></i></div><b>'+pc+'%</b></div><div class="project-foot"><span class="small">'+esc(row.visible_done)+' из '+esc(row.visible_tasks)+' доступных поручений</span><span class="small">'+esc(niceDate(row.due_at))+'</span></div></button>';
 }
-const taskControls=()=>'<div class="sectionbar"><div class="chip-row" aria-label="Статусы поручений">'+[['','Все'],...Object.entries(states)].map(([s,t])=>'<button class="chip '+((taskFilter||'')===s?'active':'')+'" data-action="filter" data-filter="'+s+'" aria-pressed="'+((taskFilter||'')===s)+'">'+t+'</button>').join('')+'</div><div class="chip-row" aria-label="Вид поручений"><button class="chip '+(mineOnly?'active':'')+'" data-action="mine" aria-pressed="'+mineOnly+'">Мои поручения</button>'+[['list','Список','list'],['board','Доска','grid']].map(([v,t,i])=>'<button class="chip '+(taskView===v?'active':'')+'" data-action="view" data-view="'+v+'" aria-pressed="'+(taskView===v)+'">'+I(i)+' '+t+'</button>').join('')+'</div></div>';
+const findTask=id=>dialogTask?.id===id?dialogTask:rows.find(r=>r.id===id);
+const directionControls=()=>'<div class="chip-row" aria-label="Направления проектов">'+[{id:'',name:'Все направления'},...(context.directions||[])].map(d=>'<button class="chip '+((directionFilter||'')===d.id?'active':'')+'" data-action="direction-filter" data-id="'+esc(d.id)+'" aria-pressed="'+((directionFilter||'')===d.id)+'">'+esc(d.name)+'</button>').join('')+'</div>';
+const taskControls=()=>'<div class="sectionbar"><div class="chip-row" aria-label="Статусы поручений">'+[['','Все'],...Object.entries(states)].map(([s,t])=>'<button class="chip '+((taskFilter||'')===s?'active':'')+'" data-action="filter" data-filter="'+s+'" aria-pressed="'+((taskFilter||'')===s)+'">'+t+'</button>').join('')+'</div><div class="chip-row" aria-label="Вид поручений"><button class="chip '+(mineOnly?'active':'')+'" data-action="mine" aria-pressed="'+mineOnly+'">Мои поручения</button>'+(manager()?'<button class="chip '+(reviewOnly?'active':'')+'" data-action="review-queue" aria-pressed="'+reviewOnly+'">На согласование</button>':'')+[['list','Список','list'],['board','Доска','grid']].map(([v,t,i])=>'<button class="chip '+(taskView===v?'active':'')+'" data-action="view" data-view="'+v+'" aria-pressed="'+(taskView===v)+'">'+I(i)+' '+t+'</button>').join('')+'</div></div>';
 function board(){
  const keys=taskFilter?[taskFilter]:Object.keys(states);
  const column=s=>{const cards=rows.filter(r=>r.state===s);return '<section class="kanban-col" data-column="'+s+'"><h3>'+esc(label(s))+'<span class="count" aria-label="На странице">'+cards.length+'</span></h3>'+ (cards.map(r=>'<button class="kanban-card" data-action="detail" data-id="'+esc(r.id)+'"><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><span class="foot"><small>'+esc(niceDate(r.due_at))+'</small><small>'+r.performers.length+' исполн.</small></span></button>').join('')||'<p class="board-note">Нет задач</p>')+'</section>'};
@@ -96,21 +98,21 @@ function render(){
  if(route==='calendar'){renderCalendar();return}
  if(route==='announcements'){renderAnnouncements();return}
  const title=route==='projects'?'Проекты':'Поручения';
- const add=manager()?'<button class="btn" data-action="create">'+(route==='projects'?'Новый проект':'Новое поручение')+'</button>':'';
+ const add=(manager()&&(route==='projects'||!selected||selectedProject?.can_manage))?'<button class="btn" data-action="create">'+(route==='projects'?'Новый проект':'Новое поручение')+'</button>':'';
  const list=rows.length?rows.map(row=>route==='projects'
  ?projectCard(row)
  :'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;white-space:normal;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button><span class="row-main small">'+esc(niceDate(row.due_at))+'</span>'+badge(row.state)+'</div>').join('')
  :'<p class="empty">Нет записей на этой странице.</p>';
- root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>Данные PostgreSQL через Rust API</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div>'+(route==='tasks'?taskControls():'')+(route==='tasks'&&taskView==='board'?board():'<section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section>')+'<div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
+ root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>'+esc(route==='tasks'&&selectedProject?selectedProject.title:'Данные PostgreSQL через Rust API')+'</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div>'+(route==='tasks'?taskControls():directionControls())+(route==='tasks'&&taskView==='board'?board():'<section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section>')+'<div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
 }
 function renderHome(){
  const unfinished=rows.filter(r=>!['done','declined','cancelled'].includes(r.state));
  const next=unfinished.find(r=>r.performers.some(p=>p.id===context.userId&&['assigned','in_progress'].includes(p.state)))||unfinished[0];
  const done=rows.filter(r=>r.state==='done').length;
  const action=next?'<button class="focus-action" data-action="detail" data-id="'+esc(next.id)+'">Открыть поручение '+I('arrow')+'</button>':'<button class="focus-action" data-route="projects">К проектам '+I('arrow')+'</button>';
- root.innerHTML=`<div class="page-head home-head"><div><div class="eyebrow"><span class="date-dot"></span> ЛИЧНАЯ ПОВЕСТКА</div><h1>Мой день<span class="heading-point">.</span></h1><p>Все важное из твоих проектов и команды.</p></div><div class="home-head-actions"><button class="ghost" data-action="reload">Обновить</button><button class="btn" data-route="tasks">Мои задачи</button></div></div>
+ root.innerHTML=`<div class="page-head home-head"><div><div class="eyebrow"><span class="date-dot"></span> ЛИЧНАЯ ПОВЕСТКА</div><h1>Мой день<span class="heading-point">.</span></h1><p>Все важное из твоих проектов и команды.</p></div><div class="home-head-actions"><button class="ghost" data-action="reload">Обновить</button><button class="btn" data-route="tasks" data-mine="true">Мои задачи</button></div></div>
  <div class="unified-overview"><section class="focus-card"><div class="focus-copy"><span class="focus-label"><i></i> В ФОКУСЕ</span><h2>${esc(next?.title||'Нет активных поручений на этой странице')}</h2><p>${next?esc(niceDate(next.due_at)):'Открой список задач или проектов.'}</p>${action}</div><div class="focus-graphic" aria-hidden="true"><span class="orbit-line orbit-1"></span><span class="orbit-line orbit-2"></span><span class="orbit-line orbit-3"></span><span class="orbit-bead bead1"></span><span class="orbit-bead bead2"></span><span class="orbit-bead bead3"></span><span class="orbit-core">${I('task')}</span></div><div class="focus-index">01 <span>/</span> БРИФ</div></section>
- <section class="panel day-summary"><div class="summary-top"><div><div class="eyebrow">МОЯ АКТИВНОСТЬ</div><h2>Личный обзор</h2></div></div><div class="summary-numbers"><button data-route="tasks"><b>${rows.length}</b><span>поручений на странице</span>${I('chev')}</button><button data-route="tasks"><b>${unfinished.length}</b><span>активных на странице</span>${I('chev')}</button><button data-route="tasks"><b>${done}</b><span>завершено на странице</span>${I('chev')}</button></div><div class="summary-foot">Показатели только по первой странице, без оценки общей продуктивности.</div></section></div>
+ <section class="panel day-summary"><div class="summary-top"><div><div class="eyebrow">МОЯ АКТИВНОСТЬ</div><h2>Личный обзор</h2></div></div><div class="summary-numbers"><button data-route="tasks" data-mine="true"><b>${rows.length}</b><span>поручений на странице</span>${I('chev')}</button><button data-route="tasks" data-mine="true"><b>${unfinished.length}</b><span>активных на странице</span>${I('chev')}</button><button data-route="tasks" data-mine="true"><b>${done}</b><span>завершено на странице</span>${I('chev')}</button></div><div class="summary-foot">Показатели только по первой странице, без оценки общей продуктивности.</div></section></div>
  <div class="home-main"><section class="panel day-tasks"><div class="panel-head"><h2>Мои поручения</h2><button class="text-btn" data-route="tasks">Все задачи</button></div>${rows.map(row=>'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button>'+badge(row.state)+'</div>').join('')||'<p class="empty">Нет записей.</p>'}</section><section class="panel panel-pad"><h2>Сегодня</h2><p class="muted">Календарь и объявления доступны. Мессенджер пока не подключен.</p><div class="actions"><button class="ghost" data-route="calendar">Календарь</button><button class="ghost" data-route="announcements">Объявления</button></div></section></div>`;
 }
 function renderAnnouncements(){
@@ -176,7 +178,8 @@ async function load(){
  if(!active())return;
  const args={after:cursor};
  if(route==='announcements'){const page=await call('work/announcements',{...args,pageSize:20});if(!Array.isArray(page))throw Error('Invalid announcement page');announcementRows=page;render();return}
- if(route==='tasks'){args.projectId=selected;args.state=taskFilter;args.mine=mineOnly;}
+ if(route==='projects')args.directionId=directionFilter;
+ if(route==='tasks'){args.projectId=selected;args.state=taskFilter;args.mine=mineOnly;args.reviewOnly=reviewOnly;}
  if(route==='calendar'){
   const {start,end}=weekBounds();args.start=utc(start);args.end=utc(end);args.pageSize=10;
   const [tasks,events,lessons]=await Promise.all([call('work/calendar',args),call('work/events',{start:args.start,end:args.end,after:eventCursor,pageSize:20}),call('work/timetable',{start:args.start,end:args.end,after:lessonCursor,pageSize:20})]);
@@ -204,6 +207,7 @@ async function results(row,append=false){
  showDialog(row.title,detailTabs(row,'results')+'<p class="small muted">История отправленных результатов. Внешние материалы открываются отдельно и не проверяются БРИФ.</p>'+ (resultRows.map(r=>'<div class="comment"><div style="min-width:0;overflow-wrap:anywhere"><strong>'+esc(r.actor_name)+'</strong><p>'+esc(r.result_text||'Без текстового описания')+'</p>'+r.links.map(externalLink).join('')+'<small>Версия '+esc(r.submitted_version)+' · '+esc(niceDate(r.created_at))+'</small></div></div>').join('')||'<p class="empty">Результаты пока не отправлены.</p>')+(page.length===10?'<button class="ghost" data-action="more-results">Еще результаты</button>':''));
 }
 function detail(row){
+ dialogTask=row;
  const own=row.performers.find(p=>p.id===context.userId);
  const open=!['done','declined','cancelled'].includes(row.state);
  const actions=[];
@@ -220,6 +224,7 @@ async function create(){
  }else{
   projectAfter=null;memberAfter=null;chosen.clear();projects=[];members=[];
   await projectChoices(false);
+  if(selected&&selectedProject?.can_manage&&!projects.some(p=>p.id===selected))projects.unshift(selectedProject);
   if(!projects.length){notice('Нет доступных проектов.');return}
   showDialog('Новое поручение','<form class="form" id="create-task"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Проект<select class="field" required name="project">'+projects.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===selected?'selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label><button type="button" class="ghost" data-action="more-projects" '+(!projectAfter?'hidden':'')+'>Еще проекты</button><label>Описание<textarea name="description" maxlength="8000"></textarea></label><label>Срок<input class="input-full" name="due" type="datetime-local"></label><fieldset><legend>Равноправные исполнители</legend><div id="candidate-list"></div><button type="button" class="ghost" data-action="more-candidates" hidden>Еще участники</button><p class="small" id="candidate-count" role="status"></p></fieldset><button class="btn" type="submit">Назначить</button></form>');
   await candidateChoices(false);
@@ -282,10 +287,10 @@ document.addEventListener('change',e=>{
  }
 });
 async function mutate(taskId,action,reason,result=null){
- const row=rows.find(r=>r.id===taskId);if(!row)return;
+ const row=findTask(taskId);if(!row)return;
  try{if(result){await call('work/submit-result',{taskId,version:row.version,...result})}else{await call('work/task-action',{taskId,action,version:row.version,reason})}}
  catch(e){if(e.status===409){modal.close();await load();notice('Поручение изменено другим участником. Данные обновлены. Повторите действие вручную.');return}throw e}
- await load();const updated=rows.find(r=>r.id===taskId);if(updated)detail(updated);else modal.close();
+ await load();const updated=rows.find(r=>r.id===taskId)||(await call('work/task-detail',{taskId}))[0];if(updated)detail(updated);else{dialogTask=null;modal.close()};
  notice('Изменение подтверждено сервером');
 }
 async function exclusive(fn){
@@ -301,10 +306,10 @@ async function exclusive(fn){
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled||busy)return;
  const a=b.dataset.action;
- if(a==='close'){if(!busy){modal.close();modal.replaceChildren()}return}
+ if(a==='close'){if(!busy){modal.close();modal.replaceChildren();dialogTask=null}return}
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;eventCursor=null;lessonCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;selectedProject=null;dialogTask=null;cursor=null;taskFilter=null;mineOnly=b.dataset.mine==='true';reviewOnly=false;directionFilter=null;if(route==='calendar'){weekOffset=0;eventCursor=null;lessonCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
   if(a==='reload'){await load();return}
   if(route==='announcements'&&(a==='first'||a==='next')){cursor=a==='next'?announcementRows.at(-1)?.id:null;await load();return}
   if(route==='announcements'&&a==='announcement-detail'){const r=announcementRows.find(x=>x.id===b.dataset.id);if(r)announcementDetail(r);return}
@@ -335,17 +340,19 @@ document.addEventListener('click',e=>{
   if(route==='calendar'&&a==='confirm-withdraw-event'){const r=eventRows.find(x=>x.id===b.dataset.id);if(r&&r.registered&&r.can_signup)showDialog('Отменить запись?','<p>Место станет доступно другому участнику.</p><button class="btn" data-action="withdraw-event" data-id="'+esc(r.id)+'">Подтвердить отмену записи</button>');return}
   if(route==='calendar'&&a==='withdraw-event'){const id=b.dataset.id;await call('work/withdraw-event',{eventId:id});await load();const r=eventRows.find(x=>x.id===id);if(r)eventDetail(r);else modal.close();notice('Запись отменена');return}
   if(route==='calendar'&&a==='signup-event'){const id=b.dataset.id;await call('work/signup-event',{eventId:id});await load();const r=eventRows.find(x=>x.id===id);if(r)eventDetail(r);else modal.close();notice('Вы записаны');return}
-  if(a==='filter'){taskFilter=b.dataset.filter||null;cursor=null;await load();return}
-  if(a==='mine'){mineOnly=!mineOnly;cursor=null;await load();return}
+  if(a==='direction-filter'&&route==='projects'){directionFilter=b.dataset.id||null;cursor=null;await load();return}
+  if(a==='review-queue'&&route==='tasks'){reviewOnly=!reviewOnly;mineOnly=false;taskFilter=null;cursor=null;await load();return}
+  if(a==='filter'){reviewOnly=false;taskFilter=b.dataset.filter||null;cursor=null;await load();return}
+  if(a==='mine'){mineOnly=!mineOnly;reviewOnly=false;cursor=null;await load();return}
   if(a==='view'){if(['list','board'].includes(b.dataset.view)){taskView=b.dataset.view;render()}return}
-  if(a==='first'||a==='all'||a==='next'){if(a==='all')selected=null;cursor=a==='next'?rows.at(-1)?.id:null;await load();return}
-  if(a==='project'){route='tasks';selected=b.dataset.id;cursor=null;taskFilter=null;mineOnly=false;await load();return}
+  if(a==='first'||a==='all'||a==='next'){if(a==='all'){selected=null;selectedProject=null;}cursor=a==='next'?rows.at(-1)?.id:null;await load();return}
+  if(a==='project'){selectedProject=rows.find(r=>r.id===b.dataset.id)||null;if(!selectedProject)return;route='tasks';selected=b.dataset.id;cursor=null;taskFilter=null;mineOnly=false;reviewOnly=false;await load();return}
   if(a==='detail'){const row=rows.find(r=>r.id===b.dataset.id);if(row)detail(row);return}
   if(a==='create'){await create();return}
   if(a==='more-projects'&&projectAfter){await projectChoices(true);return}
   if(a==='more-candidates'&&memberAfter){await candidateChoices(true);return}
-  if(a==='results'||a==='more-results'){const row=rows.find(r=>r.id===(a==='results'?b.dataset.id:resultTask));if(row)await results(row,a==='more-results');return}
-  if(a==='history'||a==='more-history'){const row=rows.find(r=>r.id===(a==='history'?b.dataset.id:historyTask));if(row)await history(row,a==='more-history');return}
+  if(a==='results'||a==='more-results'){const row=findTask(a==='results'?b.dataset.id:resultTask);if(row)await results(row,a==='more-results');return}
+  if(a==='history'||a==='more-history'){const row=findTask(a==='history'?b.dataset.id:historyTask);if(row)await history(row,a==='more-history');return}
   if(a==='transition'){
     const act=b.dataset.transition,id=b.dataset.id;
     if(act==='submit'){
@@ -385,11 +392,11 @@ document.addEventListener('submit',e=>{
   if(f.id==='reason'){await mutate(f.dataset.id,f.dataset.transition,get('reason'));return}
   if(get('due')&&!Number.isFinite(+inputDate(get('due')))){notice('Укажите однозначный срок в выбранном поясе');return}
   if(f.id==='create-project'){
-    await call('work/create-project',{projectId:crypto.randomUUID(),directionId:get('direction'),title:get('title'),description:get('description'),due:get('due')?utc(inputDate(get('due'))):null});route='projects';
+    await call('work/create-project',{projectId:f.dataset.id||=crypto.randomUUID(),directionId:get('direction'),title:get('title'),description:get('description'),due:get('due')?utc(inputDate(get('due'))):null});route='projects';directionFilter=null;
   }else{
-    const assignees=data.getAll('assignees');if(assignees.length>30){notice('Не более 30 исполнителей');return}if(!assignees.length){notice('Выберите исполнителей');return}
+    const assignees=[...chosen];if(assignees.length>30){notice('Не более 30 исполнителей');return}if(!assignees.length){notice('Выберите исполнителей');return}
     const due=get('due')?utc(inputDate(get('due'))):null;
-    await call('work/create-task',{taskId:crypto.randomUUID(),projectId:get('project'),title:get('title'),description:get('description'),assignees,due});route='tasks';selected=get('project');taskFilter=null;mineOnly=false;
+    await call('work/create-task',{taskId:f.dataset.id||=crypto.randomUUID(),projectId:get('project'),title:get('title'),description:get('description'),assignees,due});route='tasks';selected=get('project');selectedProject=projects.find(p=>p.id===selected)||null;taskFilter=null;mineOnly=false;reviewOnly=false;
   }
   modal.close();cursor=null;await load();notice('Создание подтверждено сервером');
  });

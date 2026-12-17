@@ -245,12 +245,15 @@ impl Provider {
         let status = response.status().as_u16();
         let limit = if matches!(
             path,
-            "/rest/v1/rpc/filtered_task_page" | "/rest/v1/rpc/calendar_task_page"
+            "/rest/v1/rpc/filtered_task_page"
+                | "/rest/v1/rpc/filtered_task_page_v2"
+                | "/rest/v1/rpc/calendar_task_page"
         ) {
             2 * 1024 * 1024
         } else if matches!(
             path,
             "/rest/v1/rpc/project_summary_page"
+                | "/rest/v1/rpc/project_summary_page_v2"
                 | "/rest/v1/rpc/task_result_page"
                 | "/rest/v1/rpc/published_event_page"
                 | "/rest/v1/rpc/published_event_page_v2"

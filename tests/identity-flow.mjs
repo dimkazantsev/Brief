@@ -452,6 +452,13 @@ async function exercise(origin, provider) {
     check((await student('work/announcements',{orgId})).result.some(x=>x.id===studentNoticeId&&x.can_acknowledge),'Recipient feed');
     await student('work/acknowledge-announcement',{orgId,announcementId:studentNoticeId});
     console.log('PASS explicit announcement recipients, sender view, cursor isolation and receipt permissions');
+    const exact=(await student('work/task-detail',{orgId,taskId})).result;
+    check(exact.length===1&&exact[0].id===taskId,'Scoped task detail');
+    check((await student('work/task-detail',{orgId,taskId:hiddenTask})).result.length===0,'Private task detail leak');
+    check((await student('work/project-detail',{orgId,projectId})).result[0].id===projectId,'Scoped project detail');
+    check((await owner('work/projects',{orgId,directionId:randomUUID()})).result.length===0,'Direction filter before page');
+    check((await student('work/tasks',{orgId,reviewOnly:true})).result.every(x=>x.can_review&&x.state==='review'),'Review queue permissions');
+    console.log('PASS work context point reads, direction filter and scoped review queue');
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workCreateTask('QA UI Task',studentId);
@@ -464,6 +471,10 @@ async function exercise(origin, provider) {
     await ui.student.workAction('QA UI Task','Принять','В работе');
     await ui.student.workAction('QA UI Task','На проверку','На проверке');
     await ui.owner.openWork('Поручения');
+    await ui.owner.workReviewQueue('QA UI Task');
+    await ui.owner.workAction('QA UI Task','Вернуть','В работе');
+    await ui.student.workAction('QA UI Task','На проверку','На проверке');
+    await ui.owner.workReviewQueue('QA UI Task');
     await ui.owner.workAction('QA UI Task','Одобрить','Выполнена');
     check(sql("select count(*) from brief.tasks where org_id='"+orgId+"' and title='QA UI Task' and state='done';",'UI persisted task')==='1','UI task not persisted');
     await ui.owner.returnRegistration();
@@ -669,7 +680,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

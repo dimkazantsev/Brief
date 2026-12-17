@@ -170,8 +170,10 @@ export async function browsers({dir, origin, port, running, check}) {
         await workNav('tasks');
         await button('Новое поручение');
         await fill("//form[@id='create-task']//input[@name='title']",title);
-        const chosen=await run('/execute/sync',{script:"const f=document.querySelector('#create-task'); const s=f.elements.project; const opt=[...s.options].find(o=>o.textContent==='QA UI Project'); if(!opt)return false; s.value=opt.value; for(const c of f.querySelectorAll('input[name=assignees]'))c.checked=c.value===arguments[0]; return [...f.querySelectorAll('input[name=assignees]:checked')].length===1;",args:[studentId]},'select project and performer');
-        check(chosen,'Missing task assignment choice');
+        await run(await element("//form[@id='create-task']//select[@name='project']/option[normalize-space(.)='QA UI Project']",'project choice')+'/click',{},'project choice');
+        await workReady();
+        await run(await element("//form[@id='create-task']//input[@name='assignees' and @value='"+studentId+"']",'performer choice')+'/click',{},'performer choice');
+        await see('Выбрано 1 из 30');
         await button('Назначить');
         await workReady();
         await see(title);
@@ -234,6 +236,13 @@ export async function browsers({dir, origin, port, running, check}) {
         await element("//*[@id='work']//button[@data-action='filter' and @data-filter='' and @aria-pressed='true' and not(@disabled)]",'all selected');
         await see(title);
       },
+      async workReviewQueue(title) {
+        await workNav('tasks');
+        await button('На согласование');
+        await workReady();
+        await element("//button[@data-action='review-queue' and @aria-pressed='true']",'review queue selected');
+        await see(title);
+      },
       async workAction(title,action,state) {
         await workReady();
         const target=await element("//*[@id='work' and @aria-busy='false']//button[@data-action='detail' and not(@disabled) and normalize-space(.)='"+title+"']",'ready task '+title);
@@ -246,8 +255,17 @@ export async function browsers({dir, origin, port, running, check}) {
           await fill("//form[@id='submit-result']//input[@name='links'][1]",'https://example.invalid/ui');
           await button('Отправить на проверку');
         }
+        if(action==='Вернуть'){
+          await fill("//form[@id='reason']//textarea[@name='reason']",'QA UI revision');
+          await button('Подтвердить');
+        }
         await workReady();
         await element("//dialog[@open]//span[@data-status='"+state+"']",'updated task state');
+        if(action==='Вернуть'){
+          await button('История');
+          await workReady();
+          await see('QA UI revision');
+        }
         if(action==='Одобрить'){
           await button('Результаты');
           await workReady();

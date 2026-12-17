@@ -208,7 +208,9 @@ pub(super) async fn handle(
         };
     }
     let mut result = r.body;
-    if rpc == "project_summary_page" && super::projects::project_progress(&mut result).is_none() {
+    if matches!(rpc, "project_summary_page" | "project_summary_page_v2")
+        && super::projects::project_progress(&mut result).is_none()
+    {
         return unavailable();
     }
     reply(200, json!({"result":result}), vec![])

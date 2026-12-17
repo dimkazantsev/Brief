@@ -10,6 +10,8 @@ use std::collections::HashSet;
 const PREFIX: &str = "/api/work/";
 const ROUTES: &[&str] = &[
     "projects",
+    "project-detail",
+    "task-detail",
     "tasks",
     "create-project",
     "create-task",
@@ -153,9 +155,17 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
         return None;
     }
     Some(match path.strip_prefix(PREFIX)? {
-        "projects" if cursor(body) => (
-            "project_summary_page",
-            json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,40)?}),
+        "projects" if cursor(body) && (optional(body, "directionId") || uuid(direction)) => (
+            "project_summary_page_v2",
+            json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,40)?,"d":body["directionId"]}),
+        ),
+        "project-detail" if uuid(project) => (
+            "project_summary_page_v2",
+            json!({"o":org,"page_size":1,"project_id_filter":project}),
+        ),
+        "task-detail" if uuid(task) => (
+            "filtered_task_page_v2",
+            json!({"o":org,"page_size":1,"task_id_filter":task}),
         ),
         "get-timezone" => ("get_user_timezone", json!({"o":org})),
         "set-timezone" => {
@@ -372,9 +382,13 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                     v.clone()
                 }
             };
+            let review = match body.get("reviewOnly") {
+                None => false,
+                Some(v) => v.as_bool()?,
+            };
             (
-                "filtered_task_page",
-                json!({"o":org,"p":body["projectId"],"after_id":body["after"],"page_size":task_page_size(body)?,"mine":mine,"wanted":wanted}),
+                "filtered_task_page_v2",
+                json!({"o":org,"p":body["projectId"],"after_id":body["after"],"page_size":task_page_size(body)?,"mine":mine,"wanted":wanted,"review_only":review}),
             )
         }
         "create-project"
@@ -519,6 +533,18 @@ mod tests {
         assert!(payload("/api/work/create-announcement", &invalid).is_none());
     }
     #[test]
+    fn work_context_routes_are_scoped() {
+        let b = json!({"orgId":O,"projectId":A,"taskId":B,"directionId":B});
+        let (rpc, data) = payload("/api/work/project-detail", &b).unwrap();
+        assert_eq!(rpc, "project_summary_page_v2");
+        assert_eq!(data["project_id_filter"], A);
+        let (rpc, data) = payload("/api/work/task-detail", &b).unwrap();
+        assert_eq!(rpc, "filtered_task_page_v2");
+        assert_eq!(data["task_id_filter"], B);
+        let (_, data) = payload("/api/work/projects", &b).unwrap();
+        assert_eq!(data["d"], B);
+    }
+    #[test]
     fn timetable_import_is_bounded() {
         let mut b = json!({"orgId":O,"group":"QA","week":"2026-12-14","entries":[{"day":1,"start":"09:00","end":"10:30","title":"QA lesson","location":""}]});
         let (rpc, _) = payload("/api/work/import-timetable", &b).unwrap();
@@ -618,7 +644,7 @@ mod tests {
             payload("/api/work/projects", &json!({"orgId":O}),)
                 .unwrap()
                 .0,
-            "project_summary_page"
+            "project_summary_page_v2"
         );
         let (_, v) = payload("/api/work/tasks", &json!({"orgId":O,"mine":true})).unwrap();
         assert_eq!(v["page_size"], 10);
@@ -672,7 +698,7 @@ mod tests {
     fn task_filters_are_typed_and_bounded() {
         let body = json!({"orgId":O,"state":"done","mine":true,"pageSize":1,"after":A});
         let (rpc, data) = payload("/api/work/tasks", &body).unwrap();
-        assert_eq!(rpc, "filtered_task_page");
+        assert_eq!(rpc, "filtered_task_page_v2");
         assert_eq!(data["wanted"], "done");
         assert_eq!(data["after_id"], A);
         assert_eq!(data["page_size"], 1);
