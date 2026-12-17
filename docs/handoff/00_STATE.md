@@ -1,5 +1,9 @@
 # 00. Фактическое состояние БРИФ
 
+## QA 0.9.12 / часовой пояс
+
+SHA ee9460392830d70cdbb67a8f9541524aed5dab72, Rust 24/24, три CI success, IANA/reset/isolation PASS. Vercel READY https://brief-6kjw32g8m-richard-alabama-3123.vercel.app/, HTML/CSS/WASM/config HTTP 200, registrationEnabled=false. Кандидат 0.9.13: импорт проверенной недели расписания группы, источник АлтГУ. Автоматический адаптер источника пока не подключен. CI обязателен.
+
 ## QA 0.9.11 / шаблоны
 
 SHA 0a4e764bf0f3eac888643256256b1d4d4028ebfa, Rust 23/23, три CI success, template permissions/replay/keyset/archive PASS. Vercel READY https://brief-2a8qgus6d-richard-alabama-3123.vercel.app/, HTML/CSS/WASM/config HTTP 200, registrationEnabled=false. Кандидат 0.9.12: персональный часовой пояс. CI обязателен.

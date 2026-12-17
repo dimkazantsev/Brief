@@ -529,6 +529,25 @@ async function exercise(origin, provider) {
     await student('work/set-timezone',{orgId,zone:null});
     check((await student('work/get-timezone',{orgId})).result.zone===null,'Automatic timezone restored');
     console.log('PASS account timezone isolation, IANA validation and reset');
+    sql("insert into brief.member_details(org_id,user_id,group_name) values ('"+orgId+"','"+studentId+"','QA group') on conflict(org_id,user_id) do update set group_name=excluded.group_name;",'synthetic timetable group');
+    const lesson={day:1,start:'09:00',end:'10:30',title:'QA lesson',location:'QA room'};
+    const timetable={orgId,group:'QA group',week:'2026-12-14',entries:[lesson]};
+    await student('work/import-timetable',timetable,403);
+    await owner('work/import-timetable',{...timetable,entries:[lesson,lesson]},400);
+    await owner('work/import-timetable',{...timetable,week:'2026-12-15'},400);
+    check((await owner('work/import-timetable',timetable)).result.activated===1,'Timetable imported');
+    check((await owner('work/import-timetable',timetable)).result.activated===0,'Timetable replay');
+    const trange={orgId,start:'2026-12-13T17:00:00Z',end:'2026-12-20T17:00:00Z'};
+    const lessons=(await student('work/timetable',trange)).result;
+    check(lessons.length===1&&Date.parse(lessons[0].starts_at)===Date.parse('2026-12-14T02:00:00Z'),'Campus timezone conversion');
+    check((await owner('work/timetable',trange)).result.length===0,'Group isolation');
+    await owner('work/timetable',{...trange,after:lessons[0].id},400);
+    await student('work/timetable',{...trange,orgId:randomUUID()},403);
+    const corrected={...timetable,entries:[{...lesson,location:'QA updated room'}]};
+    const replacement=(await owner('work/import-timetable',corrected)).result;
+    check(replacement.activated===1&&replacement.retired===1,'Atomic weekly replacement');
+    check((await student('work/timetable',trange)).result.length===1,'No duplicate after replacement');
+    console.log('PASS timetable import, campus timezone, group isolation, replay and replacement');
     await student('access/appoint-leader',{orgId,userId:studentId,directionId},403);
     await student('access/appoint-moderator',{orgId,userId:studentId},403);
     await student('access/invite',{orgId,role:'external'},403);
@@ -552,6 +571,7 @@ async function exercise(origin, provider) {
     await student('work/event-participants',{orgId,eventId:signupId},403);
     await student('work/announcements',{orgId},403);
     await student('work/get-timezone',{orgId},403);
+    await student('work/timetable',{orgId,start:'2026-12-13T17:00:00Z',end:'2026-12-20T17:00:00Z'},403);
     await student('work/set-timezone',{orgId,zone:'UTC'},403);
     await student('work/acknowledge-announcement',{orgId,announcementId},403);
     await student('work/history',{orgId,taskId},403);
@@ -649,7 +669,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

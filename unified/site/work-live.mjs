@@ -17,6 +17,7 @@ let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chose
 let taskFilter=null, mineOnly=false, taskView='list';
 let resultRows=[],resultTask=null;
 let weekOffset=0,dayIndex=0,eventRows=[],eventCursor=null,announcementRows=[];
+let lessonRows=[],lessonCursor=null;
 let recipientAfter=null,recipientChoices=new Map();
 let templateRows=[],templateAfter=null;
 const canPublishEvent=()=>['owner','moderator'].includes(context?.role);
@@ -39,7 +40,7 @@ const inputDate=v=>wallDate(v,selectedZone());
 
 function fail(e){
  if(e.status===401||e.status===403){
-   rows=[];eventRows=[];eventCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
+   rows=[];eventRows=[];lessonRows=[];eventCursor=null;lessonCursor=null;announcementRows=[];recipientAfter=null;recipientChoices.clear();templateRows=[];templateAfter=null;projects=[];members=[];historyRows=[];resultRows=[];resultTask=null;chosen.clear();selected=null;context=null;preferredZone=null;modal.close();modal.replaceChildren();
    root.innerHTML='<p class="empty">Сессия или доступ недействительны. <a href="/registration.html">Войти</a></p>';
    $('#connection').textContent='Доступ ограничен';
  }else notice(e.status===409?(route==='calendar'?(e.code==='event_full'?'Места закончились. Обновите календарь.':'Событие изменилось. Закройте карточку и обновите календарь.'):'Поручение изменено другим участником. Обновите данные перед новым действием.'):'Операция не подтверждена сервером. Обновите данные перед повтором.');
@@ -70,21 +71,21 @@ function timezoneDialog(){
 }
 function renderCalendar(){
  const {days}=weekBounds();
- const items=[...rows.map(r=>({...r,at:r.due_at,itemType:'task'})),...eventRows.map(r=>({...r,at:r.starts_at,itemType:'event'}))];
+ const items=[...rows.map(r=>({...r,at:r.due_at,itemType:'task'})),...eventRows.map(r=>({...r,at:r.starts_at,itemType:'event'})),...lessonRows.map(r=>({...r,at:r.starts_at,itemType:'lesson'}))];
  const grouped=days.map(d=>items.filter(r=>dayKey(civilDate(r.at,selectedZone()))===dayKey(d)).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)));
- const kindText=r=>r.itemType==='task'?label(r.state):r.cancelled_at?'Отменено':r.kind==='consultation'?'Консультация':'Мероприятие';
- const itemAction=r=>r.itemType==='task'?'detail':'event-detail';
+ const kindText=r=>r.itemType==='task'?label(r.state):r.itemType==='lesson'?'Занятие':r.cancelled_at?'Отменено':r.kind==='consultation'?'Консультация':'Мероприятие';
+ const itemAction=r=>r.itemType==='task'?'detail':r.itemType==='lesson'?'lesson-detail':'event-detail';
  const names=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
  const card=r=>'<button class="cal-card '+(r.itemType==='task'?'deadline':'')+'" data-action="'+itemAction(r)+'" data-id="'+esc(r.id)+'"><small>'+esc(timeOf(r.at))+'</small><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(kindText(r))+'</small></button>';
  const agenda=i=>'<div class="timeline">'+(grouped[i].map(r=>'<button class="event" data-action="'+itemAction(r)+'" data-id="'+esc(r.id)+'"><time>'+esc(timeOf(r.at))+'</time><span class="pin"></span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(r.itemType==='task'?'Срок поручения':kindText(r))+'</small></span></button>').join('')||'<p class="empty">Нет дел на этой странице.</p>')+'</div>';
  const range=days[0].toLocaleDateString('ru-RU',{day:'numeric',month:'short',timeZone:'UTC'})+' — '+days[6].toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
  const zone=selectedZone();
- root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="timezone">Часовой пояс</button><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="ghost" data-action="event-templates">Шаблоны</button><button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
+ root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Личные сроки и общие события. Часовой пояс: ${esc(zone)}.</p></div><div class="actions"><button class="ghost" data-action="timezone">Часовой пояс</button><button class="ghost" data-action="reload">Обновить</button>${canPublishEvent()?'<button class="ghost" data-action="import-timetable">Импорт расписания</button><button class="ghost" data-action="event-templates">Шаблоны</button><button class="btn" data-action="create-event">Новое событие</button>':''}</div></div>
  <div class="calendar-layout"><section class="panel"><div class="week-toolbar"><h2>${esc(range)}</h2><div class="controls"><button class="square" data-action="week" data-offset="-1" aria-label="Предыдущая неделя">${I('left')}</button><button class="ghost" data-action="today">Сегодня</button><button class="square" data-action="week" data-offset="1" aria-label="Следующая неделя">${I('chev')}</button></div></div>
  <div class="week-grid">${days.map((d,i)=>'<div class="day-col '+(dayIndex===i?'active':'')+'"><button class="day-select" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getUTCDate()+'</strong></button>'+ (grouped[i].map(card).join('')||'<div class="day-empty">Нет дел</div>')+'</div>').join('')}</div>
  <div class="week-mobile"><div class="mobile-days">${days.map((d,i)=>'<button class="'+(dayIndex===i?'active':'')+'" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getUTCDate()+'</strong><span>'+grouped[i].length+'</span></button>').join('')}</div>${agenda(dayIndex)}</div>
  <div class="week-legend"><span><i class="dot"></i> События</span><span><i class="dot" style="background:#6754cc"></i> Сроки поручений</span></div></section><aside class="calendar-aside vstack"><div class="panel day-card"><div class="eyebrow">ВЫБРАННЫЙ ДЕНЬ</div><strong class="num">${days[dayIndex].getUTCDate()}</strong><h2>${esc(days[dayIndex].toLocaleDateString('ru-RU',{weekday:'long',month:'long',timeZone:'UTC'}))}</h2><p class="muted">${grouped[dayIndex].length} дел на странице</p></div><section class="panel panel-pad"><h2>Повестка дня</h2>${agenda(dayIndex)}</section></aside></div>
- <p class="small muted">Сроки и события загружаются отдельными страницами. События доступны всем активным внутренним участникам вуза.</p><div class="actions">${cursor?'<button class="ghost" data-action="first">Первые сроки</button>':''}${rows.length===10?'<button class="ghost" data-action="next">Еще сроки</button>':''}${eventCursor?'<button class="ghost" data-action="event-first">Первые события</button>':''}${eventRows.length===20?'<button class="ghost" data-action="event-next">Еще события</button>':''}</div>`;
+ <p class="small muted">Сроки, события и занятия загружаются отдельными страницами. Занятия показаны по группе профиля. Источник расписания: <a href="https://www.asu.ru/timetable/students/" target="_blank" rel="noopener noreferrer">АлтГУ</a>. Обновление пока выполняется модератором.</p><div class="actions">${cursor?'<button class="ghost" data-action="first">Первые сроки</button>':''}${rows.length===10?'<button class="ghost" data-action="next">Еще сроки</button>':''}${eventCursor?'<button class="ghost" data-action="event-first">Первые события</button>':''}${eventRows.length===20?'<button class="ghost" data-action="event-next">Еще события</button>':''}${lessonCursor?'<button class="ghost" data-action="lesson-first">Первые занятия</button>':''}${lessonRows.length===20?'<button class="ghost" data-action="lesson-next">Еще занятия</button>':''}</div>`;
 }
 function render(){
  root.setAttribute('aria-busy',String(busy));
@@ -136,6 +137,9 @@ async function loadRecipients(){
  next.hidden=!recipientAfter;next.textContent='Следующая страница';
  form.querySelector('[data-action="first-recipients"]').hidden=false;
 }
+function timetableImport(){
+ showDialog('Импорт расписания','<form class="form" id="import-timetable"><p class="small">Сверьте полную неделю с <a href="https://www.asu.ru/timetable/students/" target="_blank" rel="noopener noreferrer">официальным расписанием АлтГУ</a>. Время кампуса Asia/Barnaul. Повторный импорт заменяет активные занятия выбранной группы и недели. Не вводите имена или контакты.</p><label>Группа<input class="input-full" name="group" maxlength="80" required></label><label>Понедельник недели<input class="input-full" name="week" type="date" required></label><label>Занятия (день 1–7, начало, конец, название, аудитория; разделитель TAB)<textarea name="entries" required maxlength="12000" placeholder="1&#9;09:00&#9;10:30&#9;Название занятия&#9;Аудитория"></textarea></label><label><input type="checkbox" name="confirmed" required>Подтверждаю полноту недели</label><button class="btn" type="submit">Импортировать</button></form>');
+}
 function eventDetail(r){
  showDialog(r.title,'<p class="eyebrow">'+(r.kind==='consultation'?'Консультация':'Мероприятие')+'</p><p>'+esc(niceDate(r.starts_at))+' — '+esc(niceDate(r.ends_at))+'</p><p style="overflow-wrap:anywhere">'+esc(r.location||'Место не указано')+'</p><p class="detail-text" style="overflow-wrap:anywhere">'+esc(r.description||'Описание не указано')+'</p>'+(r.has_announcement?'<p class="pill">Объявление создано</p>':'')+'<p class="muted">Записано '+esc(r.signup_count)+(r.capacity==null?' (без ограничения)':' из '+esc(r.capacity))+'</p>'+(r.cancelled_at?'<p class="pill">Событие отменено</p>':r.registered?'<p class="pill">Вы записаны</p>'+(r.can_signup?'<button class="ghost" data-action="confirm-withdraw-event" data-id="'+esc(r.id)+'">Отменить запись</button>':''):r.can_signup?(r.capacity!=null&&r.signup_count>=r.capacity?'<p class="muted">Свободных мест нет</p>':'<button class="btn" data-action="signup-event" data-id="'+esc(r.id)+'">Записаться</button>'):'')+(canPublishEvent()?'<div class="actions"><button class="ghost" data-action="event-participants" data-id="'+esc(r.id)+'">Участники</button></div>':'')+(canPublishEvent()&&!r.cancelled_at&&Date.parse(r.starts_at)>Date.now()?'<div class="actions"><button class="ghost" data-action="change-event" data-id="'+esc(r.id)+'">Изменить</button><button class="ghost" data-action="confirm-cancel-event" data-id="'+esc(r.id)+'">Отменить событие</button></div>':''));
 }
@@ -175,9 +179,9 @@ async function load(){
  if(route==='tasks'){args.projectId=selected;args.state=taskFilter;args.mine=mineOnly;}
  if(route==='calendar'){
   const {start,end}=weekBounds();args.start=utc(start);args.end=utc(end);args.pageSize=10;
-  const [tasks,events]=await Promise.all([call('work/calendar',args),call('work/events',{start:args.start,end:args.end,after:eventCursor,pageSize:20})]);
-  if(!Array.isArray(tasks)||!Array.isArray(events))throw Error('Invalid calendar page');
-  rows=tasks;eventRows=events;render();return;
+  const [tasks,events,lessons]=await Promise.all([call('work/calendar',args),call('work/events',{start:args.start,end:args.end,after:eventCursor,pageSize:20}),call('work/timetable',{start:args.start,end:args.end,after:lessonCursor,pageSize:20})]);
+  if(!Array.isArray(tasks)||!Array.isArray(events)||!Array.isArray(lessons))throw Error('Invalid calendar page');
+  rows=tasks;eventRows=events;lessonRows=lessons;render();return;
  }
  rows=route==='home'?await call('work/tasks',{mine:true,pageSize:10}):await call('work/'+route,args);
  if(!Array.isArray(rows))throw Error('Invalid page');
@@ -300,7 +304,7 @@ document.addEventListener('click',e=>{
  if(a==='close'){if(!busy){modal.close();modal.replaceChildren()}return}
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;eventCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;eventCursor=null;lessonCursor=null;dayIndex=todayIndex()}modal.close();await load();return}
   if(a==='reload'){await load();return}
   if(route==='announcements'&&(a==='first'||a==='next')){cursor=a==='next'?announcementRows.at(-1)?.id:null;await load();return}
   if(route==='announcements'&&a==='announcement-detail'){const r=announcementRows.find(x=>x.id===b.dataset.id);if(r)announcementDetail(r);return}
@@ -308,10 +312,13 @@ document.addEventListener('click',e=>{
   if(route==='announcements'&&a==='more-recipients'){await loadRecipients();return}
   if(route==='announcements'&&a==='first-recipients'){recipientAfter=null;await loadRecipients();return}
   if(route==='announcements'&&a==='acknowledge-announcement'){const id=b.dataset.id;const result=await call('work/acknowledge-announcement',{announcementId:id});if(!result?.acknowledged_at)throw Error('Invalid receipt');const r=announcementRows.find(x=>x.id===id);if(r){r.acknowledged_at=result.acknowledged_at;render();announcementDetail(r)}return}
-  if(route==='calendar'&&a==='week'){const shift=Number(b.dataset.offset);if(shift===1||shift===-1){weekOffset+=shift;cursor=null;eventCursor=null;await load()}return}
-  if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=todayIndex();cursor=null;eventCursor=null;await load();return}
+  if(route==='calendar'&&a==='week'){const shift=Number(b.dataset.offset);if(shift===1||shift===-1){weekOffset+=shift;cursor=null;eventCursor=null;lessonCursor=null;await load()}return}
+  if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=todayIndex();cursor=null;eventCursor=null;lessonCursor=null;await load();return}
   if(route==='calendar'&&a==='day'){const i=Number(b.dataset.day);if(Number.isInteger(i)&&i>=0&&i<7){dayIndex=i;render()}return}
   if(route==='calendar'&&(a==='event-first'||a==='event-next')){eventCursor=a==='event-next'?eventRows.at(-1)?.id:null;await load();return}
+  if(route==='calendar'&&(a==='lesson-first'||a==='lesson-next')){lessonCursor=a==='lesson-next'?lessonRows.at(-1)?.id:null;await load();return}
+  if(route==='calendar'&&a==='lesson-detail'){const r=lessonRows.find(x=>x.id===b.dataset.id);if(r)showDialog(r.title,'<p>'+esc(niceDate(r.starts_at))+' · '+esc(niceDate(r.ends_at))+'</p><p>'+esc(r.location)+'</p><p class="small">'+esc(r.group_name)+'</p><p class="small">Источник: расписание АлтГУ, проверенный ручной импорт.</p>');return}
+  if(route==='calendar'&&a==='import-timetable'){if(canPublishEvent())timetableImport();return}
   if(route==='calendar'&&a==='event-detail'){const r=eventRows.find(r=>r.id===b.dataset.id);if(r)eventDetail(r);return}
   if(route==='calendar'&&a==='timezone'){timezoneDialog();return}
   if(route==='calendar'&&a==='create-event'){createEvent();return}
@@ -351,10 +358,16 @@ document.addEventListener('click',e=>{
 });
 modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 document.addEventListener('submit',e=>{
- const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event','save-event-template','set-timezone'].includes(f.id))return;e.preventDefault();
+ const f=e.target;if(!['create-project','create-task','reason','submit-result','create-event','create-announcement','change-event','save-event-template','set-timezone','import-timetable'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
  void exclusive(async()=>{
-  if(f.id==='set-timezone'){const zone=get('zone')||null;if(zone&&!validZone(zone)){notice('Укажите допустимый часовой пояс');return}const result=await call('work/set-timezone',{zone});preferredZone=result.zone;weekOffset=0;dayIndex=todayIndex();cursor=null;eventCursor=null;modal.close();await load();notice('Часовой пояс сохранен');return}
+  if(f.id==='import-timetable'){
+   const entries=String(data.get('entries')||'').split(/\r?\n/).filter(l=>l.trim()).map(l=>{const [day,start,end,title,location='',...extra]=l.split('\t');return {day:Number(day),start:start?.trim(),end:end?.trim(),title:title?.trim(),location:location.trim(),extra:extra.length}});
+   if(!data.get('confirmed')||!entries.length||entries.length>40||entries.some(x=>x.extra||!Number.isInteger(x.day)||x.day<1||x.day>7||!x.title||!x.start||!x.end)){notice('Проверьте строки и полноту недели. До 40 занятий.');return}
+   const result=await call('work/import-timetable',{group:get('group'),week:get('week'),entries:entries.map(({extra,...row})=>row)});
+   modal.close();lessonCursor=null;await load();notice('Импортировано занятий '+result.active);return;
+  }
+  if(f.id==='set-timezone'){const zone=get('zone')||null;if(zone&&!validZone(zone)){notice('Укажите допустимый часовой пояс');return}const result=await call('work/set-timezone',{zone});preferredZone=result.zone;weekOffset=0;dayIndex=todayIndex();cursor=null;eventCursor=null;lessonCursor=null;modal.close();await load();notice('Часовой пояс сохранен');return}
   if(f.id==='save-event-template'){await call('work/save-event-template',{templateId:f.dataset.id,kind:get('kind'),title:get('title'),description:get('description'),location:get('location'),capacity:get('capacity')?Number(get('capacity')):null,durationMinutes:Number(get('durationMinutes'))});await eventTemplates();notice('Шаблон сохранен');return}
   if(f.id==='create-announcement'){const recipients=get('audience')==='selected'?[...recipientChoices.keys()]:null;if(recipients&&!recipients.length){notice('Выберите хотя бы одного адресата');return}await call('work/create-announcement',{announcementId:f.dataset.id,title:get('title'),description:get('description'),recipients});recipientChoices.clear();cursor=null;modal.close();await load();notice('Объявление опубликовано');return}
    if(f.id==='create-event'||f.id==='change-event'){
@@ -365,7 +378,7 @@ document.addEventListener('submit',e=>{
     weekOffset=0;const base=weekBounds().days[0];
     const civil=d=>+civilDate(d,selectedZone()).setUTCHours(0,0,0,0);
     weekOffset=Math.floor((civil(start)-+base)/604800000);
-    dayIndex=(civilDate(start,selectedZone()).getUTCDay()+6)%7;cursor=null;eventCursor=null;
+    dayIndex=(civilDate(start,selectedZone()).getUTCDay()+6)%7;cursor=null;eventCursor=null;lessonCursor=null;
     modal.close();await load();notice(f.id==='change-event'?'Изменения сохранены':'Событие опубликовано');return;
   }
   if(f.id==='submit-result'){const links=data.getAll('links').map(v=>String(v).trim()).filter(Boolean);await mutate(f.dataset.id,'submit',null,{result:get('result'),links});return}

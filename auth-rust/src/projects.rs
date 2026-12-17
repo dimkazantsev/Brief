@@ -20,6 +20,8 @@ const ROUTES: &[&str] = &[
     "submit-result",
     "results",
     "calendar",
+    "timetable",
+    "import-timetable",
     "get-timezone",
     "set-timezone",
     "events",
@@ -180,6 +182,47 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             (
                 "calendar_task_page",
                 json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":task_page_size(body)?}),
+            )
+        }
+        "timetable" if cursor(body) => {
+            let start = field(body, "start");
+            let end = field(body, "end");
+            if !utc_timestamp(start) || !utc_timestamp(end) || start >= end {
+                return None;
+            }
+            (
+                "group_timetable_page",
+                json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
+            )
+        }
+        "import-timetable" => {
+            let group = field(body, "group").trim();
+            let week = field(body, "week");
+            let entries = body.get("entries")?.as_array()?;
+            if !text(group, 1, 80)
+                || !utc_timestamp(&format!("{week}T00:00:00Z"))
+                || !(1..=40).contains(&entries.len())
+            {
+                return None;
+            }
+            for row in entries {
+                let day = row.get("day")?.as_u64()?;
+                let start = field(row, "start");
+                let end = field(row, "end");
+                let location = row.get("location")?.as_str()?;
+                if !(1..=7).contains(&day)
+                    || !utc_timestamp(&format!("2000-01-01T{start}:00Z"))
+                    || !utc_timestamp(&format!("2000-01-01T{end}:00Z"))
+                    || start >= end
+                    || !text(field(row, "title").trim(), 2, 150)
+                    || location.chars().count() > 150
+                {
+                    return None;
+                }
+            }
+            (
+                "import_group_timetable",
+                json!({"o":org,"g":group,"w":week,"entries":entries}),
             )
         }
         "events" if cursor(body) => {
@@ -474,6 +517,14 @@ mod tests {
         let mut invalid = b;
         invalid["description"] = json!("x".repeat(2001));
         assert!(payload("/api/work/create-announcement", &invalid).is_none());
+    }
+    #[test]
+    fn timetable_import_is_bounded() {
+        let mut b = json!({"orgId":O,"group":"QA","week":"2026-12-14","entries":[{"day":1,"start":"09:00","end":"10:30","title":"QA lesson","location":""}]});
+        let (rpc, _) = payload("/api/work/import-timetable", &b).unwrap();
+        assert_eq!(rpc, "import_group_timetable");
+        b["entries"] = json!([]);
+        assert!(payload("/api/work/import-timetable", &b).is_none());
     }
     #[test]
     fn timezone_preference_uses_session_identity() {
