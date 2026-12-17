@@ -1,5 +1,9 @@
 # 00. Фактическое состояние БРИФ
 
+## RUST 04A / актуальная контрольная точка
+Кодовый SHA 4fd7e78e9cf8adc00dd2292c2f2ea082a3906352, три CI success, Rust 47/47, изолированная Neon QA: 39 миграций, 36 RLS, 0 пользователей и организаций. Закрытый timetable dispatcher, additive refresh и права приняты на синтетике; реальный источник, LOGIN runtime, IdP и transport не проверены. Новый Vercel preview READY, но legacy 0.6.0 и /api/config 404; приемка не пройдена. Прежний QA 0.9.23 по fce6004 доступен с выключенной регистрацией. Подробности и следующий шаг в verification/RUST_04A.md. Статус PARTIAL, не production.
+
+
 
 ## QA 0.9.22 / подтверждено
 SHA 04f03bce98dfd2d3ed1b08e343e308552b0ac035; [Rust/Chrome](https://github.com/dimkazantsev/Brief/actions/runs/50041107111), [Check](https://github.com/dimkazantsev/Brief/actions/runs/50041107102), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/50041107199) success. Rust 30/30. Реальная загрузка ICS, запись по версии, отказ и повторная регистрация PASS. Vercel READY https://brief-i79one3gf-richard-alabama-3123.vercel.app/, точный SHA, четыре HTTP 200, регистрация выключена.
