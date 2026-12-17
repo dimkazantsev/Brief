@@ -329,7 +329,7 @@ async function exclusive(fn){
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled||busy)return;
  const a=b.dataset.action;
- if(a==='close'){if(!busy)modal.close();return}
+ if(a==='close'){if(!busy)dismissDialog();return}
  if(!modal.open)pendingFocus={action:a,id:b.dataset.id,route:b.dataset.route,element:b};
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
@@ -397,18 +397,20 @@ document.addEventListener('click',e=>{
   }
  });
 });
-modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
-modal.addEventListener('close',()=>{
+function finishDialog(){
  if(modal.open)return;
  const origin=modalOrigin;modalOrigin=null;dialogTask=null;
  // Preserve form data only while the dialog is open.
  modal.replaceChildren();
- if(!active())return;
+ if(!active()||!origin)return;
  const target=origin?.element?.isConnected&&!origin.element.disabled?origin.element:
   [...root.querySelectorAll('button')].find(b=>!b.disabled&&b.dataset.action===origin?.action&&b.dataset.id===origin?.id);
  const fallback=root.querySelector('h1');
  if(target)target.focus({preventScroll:true});else if(fallback){fallback.tabIndex=-1;fallback.focus({preventScroll:true})}
-});
+}
+function dismissDialog(){modal.close();finishDialog()}
+modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)dismissDialog()});
+modal.addEventListener('close',finishDialog);
 document.addEventListener('keydown',e=>{
  if(e.key==='Enter'&&e.target.matches('#create-task input[name=candidateQuery]')){
   e.preventDefault();if(!busy)$('#create-task [data-action=search-candidates]')?.click();

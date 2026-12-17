@@ -319,7 +319,13 @@ export async function browsers({dir, origin, port, running, check}) {
         check(await run('/execute/sync',{script:"return document.activeElement.id==='modal-title'",args:[]},'dialog focus'),'Dialog heading not focused');
         const heading=await element("//dialog[@open]//h2[@id='modal-title']",'heading');
         await run(heading+'/value',{text:'\uE00C'},'keyboard Escape');
-        check(await run('/execute/sync',{script:"return !document.querySelector('dialog').open&&document.activeElement.textContent.trim()===arguments[0]",args:[title]},'restored focus'),'Focus not restored');
+        let restored=false;
+        for(let attempt=0;attempt<20;attempt++){
+          restored=await run('/execute/sync',{script:"return !document.querySelector('dialog').open&&document.activeElement.matches('#work button[data-action=detail]')&&document.activeElement.textContent.trim()===arguments[0]",args:[title]},'restored focus');
+          if(restored)break;
+          await delay(50);
+        }
+        check(restored,'Focus not restored after Escape');
         console.log('PASS task keyboard open, dialog focus and Escape return');
       },
       async workReviewQueue(title) {
