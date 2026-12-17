@@ -16,8 +16,10 @@ create function brief.neon_work_read(
   window_start timestamptz, window_end timestamptz,
   after_id uuid, page_size integer
 ) returns jsonb language plpgsql security definer
-set search_path='' set request.jwt.claim.sub='' as $fn$
-declare result jsonb;
+set search_path='' as $fn$
+declare
+  result jsonb;
+  previous_subject text:=current_setting('request.jwt.claim.sub',true);
 begin
   if route is null or route not in ('calendar','timetable','events','announcements')
      or page_size is null or page_size not between 1 and 20 then
@@ -65,6 +67,9 @@ begin
       select jsonb_agg(to_jsonb(r) order by r.created_at desc,r.id desc) into result
       from brief.announcement_page(o,after_id,page_size) r;
   end case;
+  -- Neon rejects the function-level SET clause for this parameter.
+  -- Restore it explicitly on success. A failing statement rolls back its changes.
+  perform set_config('request.jwt.claim.sub',coalesce(previous_subject,''),true);
   return coalesce(result,'[]'::jsonb);
 end $fn$;
 revoke all on function brief.neon_work_read(uuid,uuid,uuid,text,timestamptz,timestamptz,uuid,integer) from public,authenticated;
