@@ -393,14 +393,16 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     } else {
         MAX_BODY
     };
-    let bytes =
-        match tokio::time::timeout(Duration::from_secs(5), to_bytes(req.into_body(), body_limit))
-            .await
-        {
-            Ok(Ok(bytes)) => bytes,
-            Ok(Err(_)) => return error(413, "body_too_large"),
-            Err(_) => return error(408, "body_timeout"),
-        };
+    let bytes = match tokio::time::timeout(
+        Duration::from_secs(5),
+        to_bytes(req.into_body(), body_limit),
+    )
+    .await
+    {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => return error(413, "body_too_large"),
+        Err(_) => return error(408, "body_timeout"),
+    };
     let body: Value = match serde_json::from_slice::<Value>(&bytes) {
         Ok(v) if v.is_object() => v,
         _ => return error(400, "body"),

@@ -144,18 +144,19 @@ export async function browsers({dir, origin, port, running, check}) {
         await button('Создать проект');
         await see(title);
       },
-      async workCreateTask(title) {
+      async workCreateTask(title,studentId) {
         await button('Задачи');
         await button('Новое поручение');
         await fill("//form[@id='create-task']//input[@name='title']",title);
-        // The only student in this temporary organization is already selected.
+        const chosen=await run('/execute/sync',{script:"const f=document.querySelector('#create-task'); const s=f.elements.project; const opt=[...s.options].find(o=>o.textContent==='QA UI Project'); if(!opt)return false; s.value=opt.value; for(const c of f.querySelectorAll('input[name=assignees]'))c.checked=c.value===arguments[0]; return [...f.querySelectorAll('input[name=assignees]:checked')].length===1;",args:[studentId]},'select project and performer');
+        check(chosen,'Missing task assignment choice');
         await button('Назначить');
         await see(title);
       },
       async workAction(title,action,state) {
         await button(title);
         await button(action);
-        await see(state);
+        await element("//dialog[@open]//span[@data-status='"+state+"']",'updated task state');
         await button('Закрыть');
       },
       async returnRegistration() {

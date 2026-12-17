@@ -290,7 +290,7 @@ async function exercise(origin, provider) {
     const first=(await owner('work/tasks',{orgId,projectId,pageSize:1})).result;
     const next=(await owner('work/tasks',{orgId,projectId,pageSize:1,after:first[0].id})).result;
     check(first.length===1&&next.length===1&&first[0].id!==next[0].id,'Keyset pages');
-    const longTask=randomUUID(),description='\u0410'.repeat(8000);
+    const longTask=randomUUID(),description='\u6f22'.repeat(8000);
     await owner('work/create-task',{orgId,projectId,taskId:longTask,title:'QA long task',description,assignees:[studentId]});
     check((await owner('work/tasks',{orgId,projectId,pageSize:20})).result.find(t=>t.id===longTask)?.description===description,'Long description lost');
     await owner('work/create-task',{orgId,projectId,taskId:randomUUID(),title:'QA oversized',description:description+'A',assignees:[studentId]},400);
@@ -298,7 +298,7 @@ async function exercise(origin, provider) {
     console.log('PASS Rust project/task RPC, verified roles, concurrent version conflict, independent performers and pagination');
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
-    await ui.owner.workCreateTask('QA UI Task');
+    await ui.owner.workCreateTask('QA UI Task',studentId);
     await ui.student.openWork('Поручения');
     await ui.student.workAction('QA UI Task','Принять','В работе');
     await ui.student.workAction('QA UI Task','На проверку','На проверке');

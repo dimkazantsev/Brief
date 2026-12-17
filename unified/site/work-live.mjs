@@ -35,7 +35,7 @@ function render(){
  const add=manager()?'<button class="btn" data-action="create">'+(route==='projects'?'Новый проект':'Новое поручение')+'</button>':'';
  const list=rows.length?rows.map(row=>route==='projects'
  ?'<article class="panel panel-pad"><div class="eyebrow">'+esc(nameDir(row.direction_id))+'</div><h2>'+esc(row.title)+'</h2><p class="muted">'+(row.can_manage?'Доступно управление':'Доступно чтение')+'</p><button class="text-btn" data-action="project" data-id="'+esc(row.id)+'">Поручения проекта</button></article>'
- :'<div class="row"><button class="task-open" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button><span class="row-main small">'+esc(niceDate(row.due_at))+'</span>'+badge(row.state)+'</div>').join('')
+ :'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;white-space:normal;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button><span class="row-main small">'+esc(niceDate(row.due_at))+'</span>'+badge(row.state)+'</div>').join('')
  :'<p class="empty">Нет записей на этой странице.</p>';
  root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>Данные PostgreSQL через Rust API</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div><section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section><div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
 }
