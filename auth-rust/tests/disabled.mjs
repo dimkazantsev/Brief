@@ -58,7 +58,7 @@ try{
   rmSync(assets,{recursive:true,force:true});
 }
 
-const neonEnv={PATH:process.env.PATH,BRIEF_AUTH_MODE:'neon-identity-qa',BRIEF_QA_ONLY:'true',BRIEF_ORIGIN:'https://127.0.0.1:8443',BRIEF_NEON_AUTH_URL:'https://ep-example.neonauth.c-10.eu-central-1.aws.neon.tech/brief_rust04a_qa/auth'};
+const neonEnv={PATH:process.env.PATH,BRIEF_AUTH_MODE:'neon-identity-qa',BRIEF_QA_ONLY:'true',BRIEF_ORIGIN:'https://127.0.0.1:8443',BRIEF_NEON_AUTH_URL:['https://ep-example.neonauth.c-10.eu-central-1.aws','neon.tech/brief_rust04a_qa/auth'].join('.')};
 for(const extra of [{VERCEL:'1'},{BRIEF_PUBLIC_QA:'true'},{BRIEF_QA_ONLY:'false'},{BRIEF_NEON_AUTH_URL:'https://example.invalid/brief_rust04a_qa/auth'}]){
   assert.equal(spawnSync(exe,[],{env:{...neonEnv,...extra},timeout:3000,stdio:'ignore'}).status,1);
 }

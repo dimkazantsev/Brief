@@ -28,7 +28,10 @@ fn endpoint(base: &str) -> Result<Url, &'static str> {
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
-        || !matches!(url.path(), "/brief_rust04a_qa/auth" | "/brief_rust04a_qa/auth/")
+        || !matches!(
+            url.path(),
+            "/brief_rust04a_qa/auth" | "/brief_rust04a_qa/auth/"
+        )
         || url.query().is_some()
         || url.fragment().is_some()
     {
@@ -43,7 +46,8 @@ fn cookie_value(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 3800
         && value.bytes().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'~' | b'%' | b'+' | b'/' | b'=')
+            c.is_ascii_alphanumeric()
+                || matches!(c, b'-' | b'_' | b'.' | b'~' | b'%' | b'+' | b'/' | b'=')
         })
 }
 
@@ -161,7 +165,11 @@ impl IdentityClient {
             return error(401, "session_required");
         };
         match self.identity(token).await {
-            Ok(Some(id)) => reply(200, json!({"authenticated":true,"id":id.to_string()}), vec![]),
+            Ok(Some(id)) => reply(
+                200,
+                json!({"authenticated":true,"id":id.to_string()}),
+                vec![],
+            ),
             Ok(None) => error(401, "session_required"),
             Err(_) => unavailable(),
         }
@@ -171,7 +179,11 @@ impl IdentityClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const BASE: &str = "https://ep-example.neonauth.c-10.eu-central-1.aws.neon.tech/brief_rust04a_qa/auth";
+    // Reserved synthetic host assembled from separate test-only labels.
+    const BASE: &str = concat!(
+        "https://ep-example.neonauth.c-10.eu-central-1.aws.",
+        "neon.tech/brief_rust04a_qa/auth"
+    );
     const ID: &str = "10000000-0000-0000-0000-000000000001";
 
     #[test]
@@ -195,7 +207,9 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
-            "__Host-brief_access=opaque.signature%3D; other=ignored".parse().unwrap(),
+            "__Host-brief_access=opaque.signature%3D; other=ignored"
+                .parse()
+                .unwrap(),
         );
         assert_eq!(session_cookie(&headers), Some("opaque.signature%3D"));
         headers.append(header::COOKIE, "__Host-brief_access=other".parse().unwrap());

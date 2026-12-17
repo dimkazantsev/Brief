@@ -99,9 +99,7 @@ fn configuration() -> Result<App, &'static str> {
         _ => return Err("production authentication is not enabled"),
     };
     let neon_identity = if mode == "neon-identity-qa" {
-        if env::var_os("VERCEL").is_some()
-            || env::var("BRIEF_QA_ONLY").as_deref() != Ok("true")
-        {
+        if env::var_os("VERCEL").is_some() || env::var("BRIEF_QA_ONLY").as_deref() != Ok("true") {
             return Err("Neon identity QA must remain loopback-only");
         }
         let base = env::var("BRIEF_NEON_AUTH_URL").map_err(|_| "missing Neon auth URL")?;
