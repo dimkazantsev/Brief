@@ -2,7 +2,7 @@
 import {spawn, spawnSync} from 'node:child_process';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {readFileSync} from 'node:fs';
+import {readFileSync, copyFileSync, chmodSync} from 'node:fs';
 import {createServer as httpServer, request} from 'node:http';
 import {createServer as httpsServer} from 'node:https';
 import {createServer} from 'node:net';
@@ -275,7 +275,17 @@ async function run() {
   const authPort = await availablePort(), restPort = await availablePort();
   const provider = 'https://' + host + ':' + await listen(gateway(authPort, restPort));
   let handler;
-  const api = createApiServer(req => handler(req), listener => httpsServer(tls, localUI(listener, orgId)));
+  let rustPort = null;
+  const api = createApiServer(req => handler(req), listener => httpsServer(tls, localUI((req,res) => {
+    if (!rustPort || !req.url.startsWith('/api/auth/')) return listener(req,res);
+    const upstream = request({host,port:rustPort,path:req.url,method:req.method,headers:req.headers,timeout:30000}, reply => {
+      res.writeHead(reply.statusCode,reply.headers);
+      reply.pipe(res);
+    });
+    upstream.on('timeout',()=>upstream.destroy());
+    upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502).end();else res.destroy()});
+    req.pipe(upstream);
+  }, orgId)));
   const origin = 'https://' + host + ':' + await listen(api);
   // No production env switch. Test-only server, loopback and local SMTP only.
   await start('auth', {
@@ -302,6 +312,29 @@ async function run() {
     PGRST_SERVER_HOST: host, PGRST_SERVER_PORT: String(restPort),
   }, restPort, '/');
   handler = createAccessHandler({supabaseUrl: provider, publicKey: 'local-gateway', origin, organizationId: orgId});
+  if (process.env.BRIEF_RUST_AUTH_BIN) {
+    copyFileSync(process.env.BRIEF_RUST_AUTH_BIN,join(dir,'brief-auth'));
+    chmodSync(join(dir,'brief-auth'),0o700);
+    rustPort = await availablePort();
+    await start('brief-auth', {
+      PORT:String(rustPort), BRIEF_AUTH_MODE:'integration', BRIEF_SYNTHETIC_ONLY:'true',
+      BRIEF_AUTH_URL:provider, BRIEF_ORIGIN:origin, BRIEF_ORG_ID:orgId,
+      BRIEF_AUTH_CA_FILE:join(dir,'ca.pem'), BRIEF_AUTH_PUBLIC_KEY:'local-gateway',
+    },rustPort,'/api/config');
+    const base = 'http://127.0.0.1:'+rustPort;
+    const cfg = await (await fetch(base+'/api/config')).json();
+    check(cfg.authEngine==='rust-http-v1' && cfg.environment==='synthetic-loopback','Rust service not selected');
+    const post = (path,body,headers) => fetch(base+path,{method:'POST',headers,body});
+    const headers={origin,'content-type':'application/json'};
+    check((await post('/api/auth/login','{}',{...headers,origin:'https://evil.invalid'})).status===403,'Rust cross origin');
+    check((await post('/api/auth/login','{}',{origin,'content-type':'text/plain'})).status===403,'Rust media type');
+    check((await post('/api/auth/login','x'.repeat(16385),headers)).status===413,'Rust body bound');
+    check((await post('/api/auth/login','{',headers)).status===400,'Rust malformed JSON');
+    check((await post('/api/auth/refresh','{}',headers)).status===401,'Rust missing refresh');
+    check((await post('/api/auth/unknown','{}',headers)).status===404,'Rust unknown route');
+    check((await fetch(base+'/api/auth/session')).status===401,'Rust missing session');
+    console.log('PASS Rust HTTP adapter selected, cross-origin, media, bounded body, unknown route and no session denied');
+  }
   await exercise(origin, provider);
 }
 

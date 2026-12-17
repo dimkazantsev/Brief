@@ -1,0 +1,42 @@
+name: BRIEF Rust auth
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: rustup toolchain install 1.85.1 --profile minimal --component rustfmt,clippy
+      - name: Resolve and record dependencies for initial lock review
+        working-directory: auth-rust
+        run: |
+          cargo +1.85.1 generate-lockfile
+          echo 'BEGIN_BRIEF_CARGO_LOCK'
+          base64 -w 100 Cargo.lock
+          echo 'END_BRIEF_CARGO_LOCK'
+      - name: Compile and test Rust
+        working-directory: auth-rust
+        run: |
+          cargo +1.85.1 fmt --all
+          cargo +1.85.1 clippy --locked --all-targets -- -D warnings
+          cargo +1.85.1 test --locked
+          cargo +1.85.1 build --locked
+      - name: Disabled service refuses real data and production mode
+        run: node auth-rust/tests/disabled.mjs
+      - name: Prepare temporary Chrome profiles
+        run: |
+          chromedriver --version
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libnss3-tools
+          fi
+      - name: Actual Supabase Auth, SMTP, Rust HTTP, PostgreSQL, PostgREST and browser
+        run: BRIEF_RUST_AUTH_BIN="$PWD/auth-rust/target/debug/brief-auth" bash scripts/test-identity.sh
