@@ -219,6 +219,12 @@ pub(super) async fn handle(
         };
     }
     let mut result = r.body;
+    if rpc == "calendar_export_event" {
+        let Some(export) = super::projects::calendar_export(&result) else {
+            return unavailable();
+        };
+        result = export;
+    }
     if matches!(rpc, "project_summary_page" | "project_summary_page_v2")
         && super::projects::project_progress(&mut result).is_none()
     {

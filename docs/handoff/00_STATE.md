@@ -1,6 +1,14 @@
 # 00. Фактическое состояние БРИФ
 
 
+## QA 0.9.20 / подтверждено
+SHA 162deb832060392b8f6ffb27d5871ad3ae98cda9; [Rust/Chrome](https://github.com/dimkazantsev/Brief/actions/runs/50038334828), [Check](https://github.com/dimkazantsev/Brief/actions/runs/50038334732), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/50038334718) success. Точечные чтения, видимость адресатов, версия, сетевой отказ и повтор PASS. Геометрия календаря и объявлений 320/393/768/1024/1440 PASS. Четыре реальных снимка Chrome (393/1440 для обоих разделов) осмотрены: видимых перекрытий и обрезания текста нет. Vercel READY https://brief-jaqc7tunf-richard-alabama-3123.vercel.app/, точный SHA, HTML/CSS/WASM/config HTTP 200, release 0.9.20, регистрация выключена.
+
+## Кандидат 0.9.21 / личный календарь
+Миграция 027, Rust формирует iCalendar для собственного действующего участия в будущем событии, UTC, стабильный UID, версия, VALARM по личной настройке, корректное экранирование и folding UTF-8. Без адресов почты, списка участников и описания. Пользователь явно скачивает файл; ОС/календарь может показать напоминание вне БРИФ после импорта, это не серверная доставка и не синхронизация. Отмена или изменение события в БРИФ автоматически не обновляет ранее импортированный файл. Внешний сервис и секреты не нужны. Добавлены Rust/HTTP тесты; фактический импорт Apple/Google/Outlook и физические устройства не проверены. CSS сохранен. CI обязателен. Официальный источник АлтГУ повторно недоступен при открытии; автоматический импорт остается открытым. Прямые push/SMTP не подключены. Другие этапы не затронуты.
+
+
+
 ## QA 0.9.19 / подтверждено
 SHA c64c73655ac033e8f73d86c4d221bc2ebe87ba1f, [Rust/Chrome](https://github.com/dimkazantsev/Brief/actions/runs/50037141162), [Check](https://github.com/dimkazantsev/Brief/actions/runs/50037141489), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/50037141094) success. Rust 28/28, publication replay, audience conflict, immutable receipt after cancellation PASS. Vercel READY https://brief-66ey6yg5s-richard-alabama-3123.vercel.app/, точный SHA, HTML/CSS/WASM/config HTTP 200, release 0.9.19, registrationEnabled=false.
 

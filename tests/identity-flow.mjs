@@ -531,6 +531,15 @@ async function exercise(origin, provider) {
     check(changed.version===2,'Event version');
     const fresh=(await student('work/event-detail',{orgId,eventId:lifeId})).result;
     check(fresh.length===1&&fresh[0].version===2&&fresh[0].title===change.title&&fresh[0].registered,'Fresh event point read');
+    await student('work/set-reminder-preference',{orgId,minutes:15});
+    const exported=(await student('work/export-event',{orgId,eventId:lifeId})).result;
+    check(exported.filename==='brief-event.ics'&&exported.content.includes('SUMMARY:QA moved consultation\r\n')&&exported.content.includes('SEQUENCE:2\r\n')&&exported.content.includes('TRIGGER:-PT15M\r\n'),'Authorized calendar file');
+    check(exported.content.includes('DTSTART:'+life.start.replace(/[-:]/g,'')+'\r\n')&&!exported.content.includes('ATTENDEE:'),'UTC and minimal export');
+    await owner('work/export-event',{orgId,eventId:lifeId},403);
+    await student('work/export-event',{orgId:randomUUID(),eventId:lifeId},403);
+    await student('work/set-reminder-preference',{orgId,minutes:0});
+    check(!(await student('work/export-event',{orgId,eventId:lifeId})).result.content.includes('VALARM'),'Disabled alarm');
+    await student('work/set-reminder-preference',{orgId,minutes:60});
     check((await student('work/announcement-detail',{orgId,announcementId:lifeId})).result.length===0,'Superseded notice detail hidden');
     check((await student('work/event-detail',{orgId,eventId:randomUUID()})).result.length===0,'Unknown event point read');
     await student('work/event-detail',{orgId:randomUUID(),eventId:lifeId},403);
@@ -545,6 +554,8 @@ async function exercise(origin, provider) {
     check(cancelled.version===3&&cancelled.cancelled_at,'Cancellation');
     const cancelledDetail=(await student('work/event-detail',{orgId,eventId:lifeId})).result[0];
     check(cancelledDetail.version===3&&cancelledDetail.cancelled_at&&!cancelledDetail.can_signup,'Current cancelled detail');
+    await student('work/export-event',{orgId,eventId:lifeId},403);
+    console.log('PASS personal calendar export, UTC, alarm preference and cancelled denial');
     console.log('PASS calendar and announcement point reads, scoped audience and current version');
     check((await owner('work/create-event',life)).result===lifeId,'Original publication receipt survives cancellation');
     check(sql("select count(*) from brief.events where org_id='"+orgId+"' and id='"+lifeId+"' and cancelled_at is not null and version=3;",'replay after cancel')==='1','Replay reopened cancelled event');
@@ -767,7 +778,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

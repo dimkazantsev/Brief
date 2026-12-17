@@ -28,6 +28,7 @@ const ROUTES: &[&str] = &[
     "set-timezone",
     "events",
     "event-detail",
+    "export-event",
     "announcement-detail",
     "event-reminders",
     "set-reminder-preference",
@@ -269,6 +270,10 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
             )
         }
+        "export-event" if uuid(field(body, "eventId")) => (
+            "calendar_export_event",
+            json!({"o":org,"e":field(body,"eventId")}),
+        ),
         "event-detail" if uuid(field(body, "eventId")) => (
             "calendar_event_detail",
             json!({"o":org,"e":field(body,"eventId")}),
@@ -524,6 +529,98 @@ pub(super) fn project_progress(rows: &mut Value) -> Option<()> {
     Some(())
 }
 
+// RFC 5545 TEXT escaping and UTF-8-safe content-line folding. No attendee data.
+fn calendar_text(value: &str) -> String {
+    let mut out = String::new();
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ';' => out.push_str("\\;"),
+            ',' => out.push_str("\\,"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn calendar_line(out: &mut String, line: &str) {
+    let mut bytes = 0;
+    for c in line.chars() {
+        if bytes + c.len_utf8() > 75 {
+            out.push_str("\r\n ");
+            bytes = 1;
+        }
+        out.push(c);
+        bytes += c.len_utf8();
+    }
+    out.push_str("\r\n");
+}
+
+pub(super) fn calendar_export(row: &Value) -> Option<Value> {
+    let id = field(row, "id");
+    let org = field(row, "org");
+    let start = field(row, "start");
+    let end = field(row, "end");
+    let stamp = field(row, "stamp");
+    let valid_stamp = |s: &str| {
+        s.len() == 16
+            && s.bytes().enumerate().all(|(i, b)| match i {
+                8 => b == b'T',
+                15 => b == b'Z',
+                _ => b.is_ascii_digit(),
+            })
+    };
+    let seq = version(row, "version")?;
+    let minutes = row.get("minutes")?.as_u64()?;
+    if !uuid(id)
+        || !uuid(org)
+        || ![start, end, stamp].into_iter().all(valid_stamp)
+        || start >= end
+        || !matches!(minutes, 0 | 15 | 60 | 1440)
+    {
+        return None;
+    }
+    let title = row.get("title")?.as_str()?;
+    let location = row.get("location")?.as_str()?;
+    if !text(title, 2, 150) || location.chars().count() > 150 {
+        return None;
+    }
+    let mut out = String::with_capacity(2048);
+    for line in [
+        "BEGIN:VCALENDAR".to_owned(),
+        "VERSION:2.0".to_owned(),
+        "PRODID:-//BRIEF//Personal calendar//RU".to_owned(),
+        "CALSCALE:GREGORIAN".to_owned(),
+        "BEGIN:VEVENT".to_owned(),
+        format!("UID:{org}-{id}@brief.invalid"),
+        format!("SEQUENCE:{seq}"),
+        format!("DTSTAMP:{stamp}"),
+        format!("DTSTART:{start}"),
+        format!("DTEND:{end}"),
+        format!("SUMMARY:{}", calendar_text(title)),
+        format!("LOCATION:{}", calendar_text(location)),
+    ] {
+        calendar_line(&mut out, &line);
+    }
+    if minutes != 0 {
+        for line in [
+            "BEGIN:VALARM".to_owned(),
+            "ACTION:DISPLAY".to_owned(),
+            format!("TRIGGER:-PT{minutes}M"),
+            format!("DESCRIPTION:{}", calendar_text(title)),
+            "END:VALARM".to_owned(),
+        ] {
+            calendar_line(&mut out, &line);
+        }
+    }
+    calendar_line(&mut out, "END:VEVENT");
+    calendar_line(&mut out, "END:VCALENDAR");
+    Some(json!({"filename":"brief-event.ics","content":out}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -591,6 +688,21 @@ mod tests {
         assert_eq!(rpc, "import_group_timetable");
         b["entries"] = json!([]);
         assert!(payload("/api/work/import-timetable", &b).is_none());
+    }
+    #[test]
+    fn calendar_export_escapes_and_folds() {
+        let mut row = json!({"id":A,"org":O,"version":2,"title":format!("{};,\nBEGIN:VEVENT","Ж".repeat(70)),"location":"QA","start":"20261217T120000Z","end":"20261217T130000Z","stamp":"20261217T100000Z","minutes":15});
+        let result = calendar_export(&row).unwrap();
+        let content = result["content"].as_str().unwrap();
+        assert!(content.split("\r\n").all(|line| line.len() <= 75));
+        let unfolded = content.replace("\r\n ", "");
+        assert!(unfolded.contains("\\;\\,\\nBEGIN:VEVENT"));
+        assert_eq!(unfolded.matches("\r\nBEGIN:VEVENT\r\n").count(), 1);
+        assert!(unfolded.contains("TRIGGER:-PT15M\r\n"));
+        row["minutes"] = json!(0);
+        assert!(!calendar_export(&row).unwrap()["content"].as_str().unwrap().contains("VALARM"));
+        row["start"] = json!("invalid");
+        assert!(calendar_export(&row).is_none());
     }
     #[test]
     fn reminder_routes_validate_preference_and_version() {
