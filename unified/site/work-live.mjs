@@ -373,12 +373,14 @@ document.addEventListener('click',e=>{
    if(!f||!canPublishEvent())return;
    const group=f.elements.group.value.trim(),week=f.elements.week.value,source=f.elements.source.value.trim();
    f.elements.confirmed.checked=false;
+   if(f.dataset.preview){f.elements.entries.value='';delete f.dataset.preview;}
    if(!group||!week||!source){status.textContent='Укажите группу, понедельник и ссылку на расписание.';return}
    status.textContent='Получаем официальное расписание…';
    try{
     const preview=await call('work/preview-timetable',{group,week,source});
     if(preview.group!==group||preview.week!==week||!Array.isArray(preview.entries)||!preview.entries.length)throw Error('Invalid preview');
     f.elements.entries.value=preview.entries.map(r=>[r.day,r.start,r.end,r.title,r.location].join('\t')).join('\n');
+    f.dataset.preview=JSON.stringify([group,week,source]);
     status.textContent='Получено занятий '+preview.entries.length+'. Сверьте неделю, затем подтвердите импорт.';
    }catch(e){if([401,403].includes(e.status))throw e;status.textContent=e.code==='timetable_source_disabled'?'Автополучение не настроено. Можно вставить официальный iCal вручную.':'Не удалось получить корректное расписание. Сохраненные данные не изменены.'}
    return;
@@ -491,6 +493,10 @@ document.addEventListener('submit',e=>{
  void exclusive(async()=>{
   if(f.id==='reminder-preference'){await call('work/set-reminder-preference',{minutes:Number(get('minutes'))});await eventReminders();if(route==='home')render();return}
   if(f.id==='import-timetable'){
+   if(f.dataset.preview&&f.dataset.preview!==JSON.stringify([get('group'),get('week'),get('source')])){
+    f.elements.confirmed.checked=false;
+    notice('Группа, неделя или источник изменились. Получите расписание заново.');return
+   }
    const table=String(data.get('entries')||'');
    if(!data.get('confirmed')||!table.trim()){notice('Подтвердите полноту недели.');return}
    let result;

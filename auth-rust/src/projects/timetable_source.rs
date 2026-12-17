@@ -1,16 +1,96 @@
 //! On-demand, read-only official timetable acquisition. No student credentials,
-//! no arbitrary hosts, no database writes, no background polling or paid retries.
-use super::timetable_parser::{parse_asu_ics, week_ordinal};
+//! no arbitrary hosts or database writes. Prefetch is opt-in, bounded and read-only.
+use super::timetable_parser::{campus_weeks, parse_asu_ics, week_ordinal};
 use crate::{Provider, Response, error, field, reply, unavailable};
 use reqwest::{Client, Response as HttpResponse, header, redirect::Policy};
 use serde_json::{Value, json};
-use std::{env, time::Duration};
+use std::{
+    env,
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 use tokio::sync::Semaphore;
 
 const BASE: &str = "https://www.asu.ru/timetable/students/";
 const MAX_ICS: usize = 48 * 1024;
 const MAX_JSON: usize = 256 * 1024;
 static FETCH_PERMIT: Semaphore = Semaphore::const_new(1);
+const REFRESH: Duration = Duration::from_secs(6 * 3600);
+static CACHE: Mutex<Option<Snapshot>> = Mutex::new(None);
+
+struct Snapshot {
+    url: String,
+    group: String,
+    fetched: Instant,
+    weeks: Vec<Value>,
+}
+
+impl Snapshot {
+    fn lookup(&self, url: &str, group: &str, week: &str, now: Instant) -> Option<Value> {
+        if self.url != url || self.group != group || now.duration_since(self.fetched) >= REFRESH {
+            return None;
+        }
+        self.weeks.iter().find(|v| field(v, "week") == week).cloned()
+    }
+}
+
+fn prefetch_config(raw: &str) -> Option<(String, String)> {
+    if raw.len() > 1024 {
+        return None;
+    }
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let group = field(&v, "group").trim();
+    if group.is_empty() || group.chars().count() > 80 || group.chars().any(char::is_control) {
+        return None;
+    }
+    Some((export_url(field(&v, "source"))?, group.to_owned()))
+}
+
+// A deployment operator explicitly selects one public group and one fetch mode.
+// No production auth gate is relaxed; no user token or database is needed.
+pub(crate) fn start_prefetch() -> Option<tokio::task::JoinHandle<()>> {
+    let (url, group) = prefetch_config(&env::var("BRIEF_TIMETABLE_PREFETCH").ok()?)?;
+    let mode = env::var("BRIEF_TIMETABLE_SOURCE").ok()?;
+    if !matches!(mode.as_str(), "direct" | "apify") {
+        return None;
+    }
+    if mode == "apify" && env::var("BRIEF_APIFY_PREFETCH_OPT_IN").as_deref() != Ok("true") {
+        return None;
+    }
+    Some(tokio::spawn(async move {
+        let mut interval = tokio::time::interval(REFRESH);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let Ok(_permit) = FETCH_PERMIT.try_acquire() else {
+                continue;
+            };
+            let weeks = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|d| campus_weeks(d.as_secs()));
+            let snapshot = match (weeks, load(&url, &mode).await) {
+                (Some(weeks), Some(raw)) => {
+                    let rows: Vec<_> = weeks
+                        .iter()
+                        .filter_map(|week| preview_rows(&raw, &group, week))
+                        .collect();
+                    (!rows.is_empty()).then(|| Snapshot {
+                        url: url.clone(),
+                        group: group.clone(),
+                        fetched: Instant::now(),
+                        weeks: rows,
+                    })
+                }
+                _ => None,
+            };
+            // Fail closed on source errors. The committed DB snapshot is untouched.
+            if let Ok(mut cache) = CACHE.lock() {
+                *cache = snapshot;
+            }
+        }
+    }))
+}
 
 fn digits(value: &str, max: usize) -> bool {
     !value.is_empty()
@@ -152,6 +232,13 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
     if !matches!(mode.as_str(), "direct" | "apify") {
         return error(503, "timetable_source_disabled");
     }
+    if let Some(data) = CACHE
+        .lock()
+        .ok()
+        .and_then(|cache| cache.as_ref()?.lookup(&url, group, week, Instant::now()))
+    {
+        return reply(200, json!({"result":data}), vec![]);
+    }
     let Ok(_permit) = FETCH_PERMIT.try_acquire() else {
         return error(429, "try_later");
     };
@@ -167,6 +254,26 @@ pub(crate) async fn preview(provider: &Provider, body: &Value, token: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_cache_is_scoped_and_expires() {
+        let now = Instant::now();
+        let source = format!("{BASE}7/1/");
+        let (url, group) =
+            prefetch_config(&json!({"group":"QA","source":source}).to_string()).unwrap();
+        let snapshot = Snapshot {
+            url: url.clone(),
+            group: group.clone(),
+            fetched: now,
+            weeks: vec![json!({"week":"2026-12-14","entries":[{"day":1}]})],
+        };
+        assert!(snapshot.lookup(&url, &group, "2026-12-14", now).is_some());
+        assert!(snapshot.lookup(&url, "Other", "2026-12-14", now).is_none());
+        assert!(snapshot.lookup(&url, &group, "2026-12-21", now).is_none());
+        assert!(snapshot.lookup("other", &group, "2026-12-14", now).is_none());
+        assert!(snapshot.lookup(&url, &group, "2026-12-14", now + REFRESH).is_none());
+        assert!(prefetch_config(r#"{"group":"QA","source":"https://example.invalid/"}"#).is_none());
+    }
 
     #[test]
     fn only_exact_official_group_urls_are_accepted() {

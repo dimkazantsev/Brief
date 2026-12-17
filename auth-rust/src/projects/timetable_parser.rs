@@ -148,6 +148,28 @@ pub(super) fn week_ordinal(week: &str) -> Option<u32> {
     ((monday + 5) % 7 == 0).then_some(monday)
 }
 
+// Current campus week from UTC seconds, using the official current UTC+07 zone.
+pub(super) fn campus_weeks(seconds: u64) -> Option<[String; 2]> {
+    let day = seconds.checked_add(7 * 3600)? / 86400;
+    let day = u32::try_from(day.checked_sub(10957)?).ok()?;
+    let monday = day.checked_sub((day + 5) % 7)?;
+    Some([ordinal_date(monday)?, ordinal_date(monday.checked_add(7)?)?])
+}
+
+fn ordinal_date(mut day: u32) -> Option<String> {
+    for year in 2000..=2100 {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let months = [31, 28 + u32::from(leap), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        for (month, days) in months.into_iter().enumerate() {
+            if day < days {
+                return Some(format!("{year:04}-{:02}-{:02}", month + 1, day + 1));
+            }
+            day -= days;
+        }
+    }
+    None
+}
+
 fn campus_stamp(s: &str) -> Option<(u32, String)> {
     if s.len() != 15
         || !s.is_ascii()
@@ -353,6 +375,21 @@ mod tests {
             parse_asu_ics(&raw.replace("CONFIRMED", "CANCELLED"), "QA", "2026-12-14").is_none()
         );
         assert!(parse_asu_ics(&raw.replace("END:VCALENDAR", ""), "QA", "2026-12-14").is_none());
+    }
+
+    #[test]
+    fn campus_week_rollover() {
+        // 2026-12-20 17:00 UTC is Monday at the campus.
+        assert_eq!(
+            campus_weeks(1_797_786_000).unwrap(),
+            ["2026-12-21", "2026-12-28"]
+        );
+        assert_eq!(
+            campus_weeks(1_797_785_999).unwrap(),
+            ["2026-12-14", "2026-12-21"]
+        );
+        assert!(campus_weeks(0).is_none());
+        assert!(campus_weeks(u64::MAX).is_none());
     }
 
     #[test]
