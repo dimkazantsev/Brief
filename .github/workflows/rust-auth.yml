@@ -18,12 +18,7 @@ jobs:
       - name: Compile and test Rust
         working-directory: auth-rust
         run: |
-          cargo +1.85.1 fmt --all
-          for f in src/main.rs src/access.rs src/projects.rs; do
-            echo "BEGIN_BRIEF_FILE $f"
-            base64 -w 100 "$f"
-            echo "END_BRIEF_FILE $f"
-          done
+          cargo +1.85.1 fmt --all -- --check
           cargo +1.85.1 clippy --locked --all-targets -- -D warnings
           cargo +1.85.1 test --locked
           cargo +1.85.1 build --locked

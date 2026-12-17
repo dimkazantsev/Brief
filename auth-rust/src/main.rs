@@ -243,7 +243,11 @@ impl Provider {
         }
         let mut response = request.send().await.map_err(|_| ())?;
         let status = response.status().as_u16();
-        let limit = if path == "/rest/v1/rpc/task_page" { 2 * 1024 * 1024 } else { MAX_PROVIDER };
+        let limit = if path == "/rest/v1/rpc/task_page" {
+            2 * 1024 * 1024
+        } else {
+            MAX_PROVIDER
+        };
         if response
             .content_length()
             .is_some_and(|size| size > limit as u64)
@@ -375,7 +379,8 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
             | "/api/auth/logout"
             | "/api/auth/recovery"
             | "/api/auth/reset"
-    ) && !access::known_route(&path) && !projects::known_route(&path)
+    ) && !access::known_route(&path)
+        && !projects::known_route(&path)
     {
         return error(404, "not_found");
     }
