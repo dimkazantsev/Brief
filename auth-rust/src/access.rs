@@ -196,7 +196,11 @@ pub(super) async fn handle(
             None => unavailable(),
         };
     }
-    reply(200, json!({"result":r.body}), vec![])
+    let mut result = r.body;
+    if rpc == "project_summary_page" && super::projects::project_progress(&mut result).is_none() {
+        return unavailable();
+    }
+    reply(200, json!({"result":result}), vec![])
 }
 
 #[cfg(test)]

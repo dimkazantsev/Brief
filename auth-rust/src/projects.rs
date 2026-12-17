@@ -1,7 +1,7 @@
 //! Project/task RPCs. The caller's verified token is forwarded, never a privileged role.
 //! PostgreSQL owns all permissions, row locks, versions and transitions.
 use super::{
-    access::{cursor, optional, page, text, uuid},
+    access::{cursor, optional, text, uuid},
     field,
 };
 use serde_json::{Value, json};
@@ -88,8 +88,8 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
     }
     Some(match path.strip_prefix(PREFIX)? {
         "projects" if cursor(body) => (
-            "project_page",
-            json!({"o":org,"after_id":body["after"],"page_size":page(body)?}),
+            "project_summary_page",
+            json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,40)?}),
         ),
         "history" if uuid(task) && cursor(body) => (
             "task_history",
@@ -113,10 +113,19 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 json!({"o":org,"p":body["projectId"],"after_id":body["after"],"page_size":task_page_size(body)?,"mine":mine}),
             )
         }
-        "create-project" if uuid(project) && uuid(direction) && text(title, 2, 150) => (
-            "create_project",
-            json!({"o":org,"d":direction,"p":project,"n":title}),
-        ),
+        "create-project" if uuid(project) && uuid(direction) && text(title, 2, 150) && due_date(body) => {
+            let description = match body.get("description") {
+                None => "",
+                Some(v) => v.as_str()?,
+            };
+            if description.chars().count() > 500 {
+                return None;
+            }
+            (
+                "create_project_details",
+                json!({"o":org,"d":direction,"p":project,"n":title,"descr":description,"due":body["due"]}),
+            )
+        }
         "create-task"
             if uuid(project)
                 && uuid(task)
@@ -157,6 +166,24 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
     })
 }
 
+// Calculate integer percentages only from access-filtered counts.
+pub(super) fn project_progress(rows: &mut Value) -> Option<()> {
+    for row in rows.as_array_mut()? {
+        let total = row.get("visible_tasks")?.as_u64()?;
+        let done = row.get("visible_done")?.as_u64()?;
+        if done > total {
+            return None;
+        }
+        let percent = if total == 0 {
+            0
+        } else {
+            ((u128::from(done) * 100 + u128::from(total) / 2) / u128::from(total)) as u64
+        };
+        row.as_object_mut()?.insert("progress".into(), json!(percent));
+    }
+    Some(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,12 +191,30 @@ mod tests {
     const A: &str = "10000000-0000-0000-0000-000000000001";
     const B: &str = "10000000-0000-0000-0000-000000000002";
     #[test]
+    fn project_metadata_and_visible_progress() {
+        let p = json!({"orgId":O,"projectId":A,"directionId":B,"title":"QA","description":"Details","due":"2026-12-18T10:00:00Z"});
+        let (rpc, data) = payload("/api/work/create-project", &p).unwrap();
+        assert_eq!(rpc, "create_project_details");
+        assert_eq!(data["descr"], "Details");
+        let mut invalid = p.clone();
+        invalid["description"] = json!("a".repeat(501));
+        assert!(payload("/api/work/create-project", &invalid).is_none());
+        invalid = p;
+        invalid["due"] = json!("infinity");
+        assert!(payload("/api/work/create-project", &invalid).is_none());
+        let mut rows = json!([{"visible_tasks":3,"visible_done":2},{"visible_tasks":0,"visible_done":0}]);
+        project_progress(&mut rows).unwrap();
+        assert_eq!(rows[0]["progress"], 67);
+        assert_eq!(rows[1]["progress"], 0);
+        assert!(project_progress(&mut json!([{"visible_tasks":1,"visible_done":2}])).is_none());
+    }
+    #[test]
     fn fixed_routes_and_bounded_pages() {
         assert_eq!(
             payload("/api/work/projects", &json!({"orgId":O}),)
                 .unwrap()
                 .0,
-            "project_page"
+            "project_summary_page"
         );
         let (_, v) = payload("/api/work/tasks", &json!({"orgId":O,"mine":true})).unwrap();
         assert_eq!(v["page_size"], 10);

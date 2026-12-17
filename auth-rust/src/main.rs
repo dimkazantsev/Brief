@@ -245,6 +245,8 @@ impl Provider {
         let status = response.status().as_u16();
         let limit = if path == "/rest/v1/rpc/task_page" {
             2 * 1024 * 1024
+        } else if path == "/rest/v1/rpc/project_summary_page" {
+            512 * 1024
         } else {
             MAX_PROVIDER
         };

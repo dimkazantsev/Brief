@@ -35,6 +35,10 @@ function showDialog(title,body){
  modal.innerHTML='<div class="modal-head"><h2 id="modal-title">'+esc(title)+'</h2><button class="ghost" type="button" data-action="close">Закрыть</button></div><div class="modal-body">'+body+'</div>';
  if(!modal.open)modal.showModal();
 }
+function projectCard(row){
+ const pc=Number.isInteger(row.progress)&&row.progress>=0&&row.progress<=100?row.progress:0;
+ return '<button class="panel project-card" data-action="project" data-id="'+esc(row.id)+'"><div class="project-head"><span class="project-symbol">'+I('project')+'</span><div><h3>'+esc(row.title)+'</h3><small>'+esc(nameDir(row.direction_id))+'</small></div>'+I('chev')+'</div><p class="small">'+esc(row.description||'Описание не указано')+'</p><div class="progress-line"><div class="progress" role="progressbar" aria-label="Выполнение доступных поручений" aria-valuenow="'+pc+'" aria-valuemin="0" aria-valuemax="100"><i style="width:'+pc+'%"></i></div><b>'+pc+'%</b></div><div class="project-foot"><span class="small">'+esc(row.visible_done)+' из '+esc(row.visible_tasks)+' доступных поручений</span><span class="small">'+esc(niceDate(row.due_at))+'</span></div></button>';
+}
 function render(){
  root.setAttribute('aria-busy','false');
  for(const b of document.querySelectorAll('nav [data-route]')){b.classList.toggle('active',b.dataset.route===route);if(b.dataset.route===route)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
@@ -44,7 +48,7 @@ function render(){
  const title=route==='projects'?'Проекты':'Поручения';
  const add=manager()?'<button class="btn" data-action="create">'+(route==='projects'?'Новый проект':'Новое поручение')+'</button>':'';
  const list=rows.length?rows.map(row=>route==='projects'
- ?'<article class="panel panel-pad"><div class="eyebrow">'+esc(nameDir(row.direction_id))+'</div><h2>'+esc(row.title)+'</h2><p class="muted">'+(row.can_manage?'Доступно управление':'Доступно чтение')+'</p><button class="text-btn" data-action="project" data-id="'+esc(row.id)+'">Поручения проекта</button></article>'
+ ?projectCard(row)
  :'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;white-space:normal;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button><span class="row-main small">'+esc(niceDate(row.due_at))+'</span>'+badge(row.state)+'</div>').join('')
  :'<p class="empty">Нет записей на этой странице.</p>';
  root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>Данные PostgreSQL через Rust API</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div><section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section><div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
@@ -80,7 +84,7 @@ function detail(row){
 async function create(){
  if(!manager())return;
  if(route==='projects'){
-  showDialog('Новый проект','<form class="form" id="create-project"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Направление<select class="field" required name="direction">'+(context.directions||[]).map(d=>'<option value="'+esc(d.id)+'">'+esc(d.name)+'</option>').join('')+'</select></label><button class="btn" type="submit">Создать проект</button></form>');
+  showDialog('Новый проект','<form class="form" id="create-project"><label>Название<input class="input-full" required minlength="2" maxlength="150" name="title"></label><label>Направление<select class="field" required name="direction">'+(context.directions||[]).map(d=>'<option value="'+esc(d.id)+'">'+esc(d.name)+'</option>').join('')+'</select></label><label>Описание<textarea name="description" maxlength="500"></textarea></label><label>Срок<input class="input-full" name="due" type="datetime-local"></label><button class="btn" type="submit">Создать проект</button></form>');
  }else{
   projectAfter=null;memberAfter=null;chosen.clear();projects=[];members=[];
   await projectChoices(false);
@@ -175,7 +179,7 @@ document.addEventListener('submit',e=>{
  void exclusive(async()=>{
   if(f.id==='reason'){await mutate(f.dataset.id,f.dataset.transition,get('reason'));return}
   if(f.id==='create-project'){
-    await call('work/create-project',{projectId:crypto.randomUUID(),directionId:get('direction'),title:get('title')});route='projects';
+    await call('work/create-project',{projectId:crypto.randomUUID(),directionId:get('direction'),title:get('title'),description:get('description'),due:get('due')?new Date(get('due')).toISOString().replace('.000Z','Z'):null});route='projects';
   }else{
     const assignees=data.getAll('assignees');if(assignees.length>30){notice('Не более 30 исполнителей');return}if(!assignees.length){notice('Выберите исполнителей');return}
     const due=get('due')?new Date(get('due')).toISOString().replace('.000Z','Z'):null;

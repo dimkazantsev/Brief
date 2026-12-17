@@ -259,8 +259,10 @@ async function exercise(origin, provider) {
     const projectId=randomUUID(),taskId=randomUUID(),secondTask=randomUUID();
     await owner('work/projects',{orgId:randomUUID()},403);
     await student('work/create-project',{orgId,directionId,projectId,title:'QA Project'},403);
-    check((await owner('work/create-project',{orgId,directionId,projectId,title:'QA Project'})).result===projectId,'Project creation failed');
-    check((await owner('work/projects',{orgId,pageSize:1})).result[0].id===projectId,'Project page');
+    check((await owner('work/create-project',{orgId,directionId,projectId,title:'QA Project',description:'QA description',due:'2026-12-18T10:00:00Z'})).result===projectId,'Project creation failed');
+    const createdProject=(await owner('work/projects',{orgId,pageSize:1})).result[0];
+    check(createdProject.id===projectId&&createdProject.description==='QA description'&&Date.parse(createdProject.due_at)===Date.parse('2026-12-18T10:00:00Z')&&createdProject.progress===0,'Project metadata');
+    await owner('work/create-project',{orgId,directionId,projectId:randomUUID(),title:'Oversized',description:'x'.repeat(501)},400);
     await owner('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[studentId,studentId]},400);
     await owner('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[randomUUID()]},400);
     await student('work/create-task',{orgId,projectId,taskId,title:'QA task',assignees:[studentId]},403);
@@ -294,6 +296,14 @@ async function exercise(origin, provider) {
     await owner('work/create-task',{orgId,projectId,taskId:longTask,title:'QA long task',description,assignees:[studentId]});
     check((await owner('work/tasks',{orgId,projectId,pageSize:20})).result.find(t=>t.id===longTask)?.description===description,'Long description lost');
     await owner('work/create-task',{orgId,projectId,taskId:randomUUID(),title:'QA oversized',description:description+'A',assignees:[studentId]},400);
+    const hiddenTask=randomUUID();
+    await owner('work/create-task',{orgId,projectId,taskId:hiddenTask,title:'QA private to owner',assignees:[ownerId]});
+    const full=(await owner('work/projects',{orgId})).result.find(p=>p.id===projectId);
+    const restricted=(await student('work/projects',{orgId})).result.find(p=>p.id===projectId);
+    check(full.visible_tasks===4&&full.visible_done===2&&full.progress===50,'Owner progress');
+    check(restricted.visible_tasks===3&&restricted.visible_done===2&&restricted.progress===67,'Student progress must exclude hidden task');
+    await student('work/history',{orgId,taskId:hiddenTask},403);
+    console.log('PASS project metadata and progress scoped to visible tasks');
     console.log('PASS 8000 Unicode characters and transactional return reason persistence');
     console.log('PASS Rust project/task RPC, verified roles, concurrent version conflict, independent performers and pagination');
     const hist=(await student('work/history',{orgId,taskId,pageSize:20})).result;
@@ -433,7 +443,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

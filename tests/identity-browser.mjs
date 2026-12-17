@@ -154,8 +154,11 @@ export async function browsers({dir, origin, port, running, check}) {
       async workCreateProject(title) {
         await button('Новый проект');
         await fill("//form[@id='create-project']//input[@name='title']",title);
+        await fill("//form[@id='create-project']//textarea[@name='description']",'QA UI description');
         await button('Создать проект');
         await see(title);
+        await see('QA UI description');
+        await element("//button[contains(@class,'project-card')][.//h3[.='"+title+"']]//*[@role='progressbar' and @aria-valuenow='0']",'new project progress');
       },
       async workCreateTask(title,studentId) {
         await workNav('tasks');
