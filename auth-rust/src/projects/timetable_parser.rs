@@ -105,7 +105,6 @@ pub(super) fn parse(raw: &str) -> Option<Vec<Value>> {
     (!output.is_empty()).then_some(output)
 }
 
-
 // Convert dates to an ordinal relative to 2000-01-01. The SQL import uses
 // Asia/Barnaul; the observed AltSU feed labels the same UTC+07 campus time
 // Asia/Krasnoyarsk. Dates, not the feed's event order, select the requested week.
@@ -119,8 +118,23 @@ fn ordinal(s: &str) -> Option<u32> {
     if !(2000..=2100).contains(&y) || !(1..=12).contains(&m) {
         return None;
     }
-    let leap = |year: u32| year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let months = [31, 28 + u32::from(leap(y)), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let leap = |year: u32| {
+        year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    };
+    let months = [
+        31,
+        28 + u32::from(leap(y)),
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
     if !(1..=months[m - 1]).contains(&d) {
         return None;
     }
@@ -165,7 +179,11 @@ fn ics_text(s: &str) -> Option<String> {
 // All events are checked before the selected week's nonempty snapshot is returned.
 pub(super) fn parse_asu_ics(raw: &str, group: &str, week: &str) -> Option<Vec<Value>> {
     use std::collections::HashMap;
-    if raw.len() > 48 * 1024 || raw.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
+    if raw.len() > 48 * 1024
+        || raw
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
+    {
         return None;
     }
     if week.len() != 10 || !week.is_ascii() || &week[4..5] != "-" || &week[7..8] != "-" {
@@ -234,7 +252,15 @@ pub(super) fn parse_asu_ics(raw: &str, group: &str, week: &str) -> Option<Vec<Va
                 }
                 if (monday..monday + 7).contains(&date) {
                     let day = date - monday + 1;
-                    if rows.len() >= 40 || !seen.insert((day, start.clone(), end.clone(), title.clone(), location.clone())) {
+                    if rows.len() >= 40
+                        || !seen.insert((
+                            day,
+                            start.clone(),
+                            end.clone(),
+                            title.clone(),
+                            location.clone(),
+                        ))
+                    {
                         return None;
                     }
                     rows.push(json!({"day":day,"start":start,"end":end,"title":title,"location":location}));
@@ -243,7 +269,15 @@ pub(super) fn parse_asu_ics(raw: &str, group: &str, week: &str) -> Option<Vec<Va
             _ => {
                 let (key, val) = line.split_once(':')?;
                 if zone {
-                    if !matches!(key, "TZID" | "X-LIC-LOCATION" | "TZOFFSETFROM" | "TZOFFSETTO" | "TZNAME" | "DTSTART") {
+                    if !matches!(
+                        key,
+                        "TZID"
+                            | "X-LIC-LOCATION"
+                            | "TZOFFSETFROM"
+                            | "TZOFFSETTO"
+                            | "TZNAME"
+                            | "DTSTART"
+                    ) {
                         return None;
                     }
                     if matches!(key, "TZID" | "X-LIC-LOCATION") && val != "Asia/Krasnoyarsk" {
@@ -253,8 +287,20 @@ pub(super) fn parse_asu_ics(raw: &str, group: &str, week: &str) -> Option<Vec<Va
                         return None;
                     }
                 } else if let Some(fields) = event.as_mut() {
-                    if !matches!(key, "DTSTART;TZID=Asia/Krasnoyarsk" | "DTEND;TZID=Asia/Krasnoyarsk" | "DTSTAMP" | "UID" | "CLASS" | "DESCRIPTION" | "LOCATION" | "SEQUENCE" | "STATUS" | "SUMMARY" | "TRANSP")
-                        || fields.insert(key, val).is_some()
+                    if !matches!(
+                        key,
+                        "DTSTART;TZID=Asia/Krasnoyarsk"
+                            | "DTEND;TZID=Asia/Krasnoyarsk"
+                            | "DTSTAMP"
+                            | "UID"
+                            | "CLASS"
+                            | "DESCRIPTION"
+                            | "LOCATION"
+                            | "SEQUENCE"
+                            | "STATUS"
+                            | "SUMMARY"
+                            | "TRANSP"
+                    ) || fields.insert(key, val).is_some()
                     {
                         return None;
                     }
@@ -289,14 +335,23 @@ mod tests {
     fn asu_ics_selects_one_week_and_checks_group() {
         let head = "BEGIN:VCALENDAR\nPRODID:-//Altai State University//Timetable Calendar//RU\nVERSION:2.0\nCALSCALE:GREGORIAN\nMETHOD:PUBLISH\nX-WR-CALNAME:Группа QA, АлтГУ\nX-WR-TIMEZONE:Asia/Krasnoyarsk\nBEGIN:VTIMEZONE\nTZID:Asia/Krasnoyarsk\nX-LIC-LOCATION:Asia/Krasnoyarsk\nBEGIN:STANDARD\nTZOFFSETFROM:+0700\nTZOFFSETTO:+0700\nTZNAME:KRAST\nDTSTART:19700101T000000\nEND:STANDARD\nEND:VTIMEZONE\n";
         let event = "BEGIN:VEVENT\nDTSTART;TZID=Asia/Krasnoyarsk:20261216T112000\nDTEND;TZID=Asia/Krasnoyarsk:20261216T125000\nUID:1\nDESCRIPTION:Ignored name\nLOCATION:04Д\nSTATUS:CONFIRMED\nSUMMARY:11:20 QA lesson (04Д)\nEND:VEVENT\n";
-        let next = event.replace("20261216", "20261221").replace("UID:1", "UID:2");
+        let next = event
+            .replace("20261216", "20261221")
+            .replace("UID:1", "UID:2");
         let raw = format!("{head}{event}{next}END:VCALENDAR");
         let rows = parse_asu_ics(&raw, "QA", "2026-12-14").unwrap();
-        assert_eq!(rows, vec![json!({"day":3,"start":"11:20","end":"12:50","title":"QA lesson","location":"04Д"})]);
+        assert_eq!(
+            rows,
+            vec![
+                json!({"day":3,"start":"11:20","end":"12:50","title":"QA lesson","location":"04Д"})
+            ]
+        );
         assert!(parse_asu_ics(&raw, "Other", "2026-12-14").is_none());
         assert!(parse_asu_ics(&raw, "QA", "2026-12-15").is_none());
         assert!(parse_asu_ics(&raw, "QA", "2026-12-28").is_none());
-        assert!(parse_asu_ics(&raw.replace("CONFIRMED", "CANCELLED"), "QA", "2026-12-14").is_none());
+        assert!(
+            parse_asu_ics(&raw.replace("CONFIRMED", "CANCELLED"), "QA", "2026-12-14").is_none()
+        );
         assert!(parse_asu_ics(&raw.replace("END:VCALENDAR", ""), "QA", "2026-12-14").is_none());
     }
 
