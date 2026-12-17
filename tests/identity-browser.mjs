@@ -275,6 +275,14 @@ export async function browsers({dir, origin, port, running, check}) {
             await run('/goog/cdp/execute',{cmd:'Emulation.setDeviceMetricsOverride',params:{width:w,height:900,deviceScaleFactor:1,mobile:false}},'viewport '+w);
             const dimensions=await run('/execute/sync',{script:"return {width:innerWidth,scroll:document.documentElement.scrollWidth,root:document.querySelector('#work').scrollWidth,client:document.querySelector('#work').clientWidth}",args:[]},'work geometry '+route+' '+w);
             check(dimensions.width===w&&dimensions.scroll<=w+1&&dimensions.root<=dimensions.client+1,'Work geometry '+route+' '+w+' '+JSON.stringify(dimensions));
+            // This browser has only disposable synthetic accounts and records.
+            // Capture the actual connected surface, never registration, secrets or real data.
+            if((route==='projects'&&w===1440)||(route==='tasks'&&w===393)){
+              const shot=await run('/goog/cdp/execute',{cmd:'Page.captureScreenshot',params:{format:'jpeg',quality:65,fromSurface:true}},'connected visual evidence '+route+' '+w);
+              check(typeof shot.data==='string'&&shot.data.length>0&&shot.data.length<300000,'Invalid QA screenshot');
+              const parts=shot.data.match(/.{1,8000}/g);
+              for(let i=0;i<parts.length;i++)console.log('BRIEF_QA_IMAGE '+route+'-'+w+' '+i+'/'+parts.length+' '+parts[i]);
+            }
           }
           await run('/goog/cdp/execute',{cmd:'Emulation.clearDeviceMetricsOverride',params:{}},'restore viewport');
         }
