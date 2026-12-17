@@ -169,6 +169,19 @@ export async function browsers({dir, origin, port, running, check}) {
         await button('Назначить');
         await see(title);
       },
+      async workFilterBoard(title) {
+        await run(await element("//button[@data-action='filter' and @data-filter='done']",'completed filter')+'/click',{},'completed filter');
+        await element("//button[@data-action='filter' and @data-filter='done' and @aria-pressed='true']",'completed selected');
+        check(await run('/execute/sync',{script:"return !Array.from(document.querySelectorAll('#work .task-open')).some(b=>b.textContent===arguments[0]);",args:[title]},'filtered out assigned task'),'Wrong task in done filter');
+        await run(await element("//button[@data-action='filter' and @data-filter='assigned']",'assigned filter')+'/click',{},'assigned filter');
+        await see(title);
+        await run(await element("//button[@data-action='view' and @data-view='board']",'board')+'/click',{},'board');
+        await element("//section[@data-column='assigned']//button[.//strong[.='"+title+"']]",'assigned card');
+        check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth <= innerWidth+1',args:[]},'board width'),'Board overflow');
+        await run(await element("//button[@data-action='view' and @data-view='list']",'list')+'/click',{},'list');
+        await run(await element("//button[@data-action='filter' and @data-filter='']",'all filter')+'/click',{},'all filter');
+        await see(title);
+      },
       async workAction(title,action,state) {
         await button(title);
         await button(action);

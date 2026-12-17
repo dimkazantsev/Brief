@@ -13,6 +13,7 @@ const label=s=>states[s]||'Неизвестный статус';
 const badge=s=>'<span class="pill" data-status="'+esc(label(s))+'">'+esc(label(s))+'</span>';
 let orgId,context,route='home',rows=[],cursor=null,busy=false,selected=null,projects=[],members=[];
 let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
+let taskFilter=null, mineOnly=false, taskView='list';
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:body===undefined?{}:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
@@ -39,6 +40,14 @@ function projectCard(row){
  const pc=Number.isInteger(row.progress)&&row.progress>=0&&row.progress<=100?row.progress:0;
  return '<button class="panel project-card" data-action="project" data-id="'+esc(row.id)+'"><div class="project-head"><span class="project-symbol">'+I('project')+'</span><div><h3>'+esc(row.title)+'</h3><small>'+esc(nameDir(row.direction_id))+'</small></div>'+I('chev')+'</div><p class="small">'+esc(row.description||'Описание не указано')+'</p><div class="progress-line"><div class="progress" role="progressbar" aria-label="Выполнение доступных поручений" aria-valuenow="'+pc+'" aria-valuemin="0" aria-valuemax="100"><i style="width:'+pc+'%"></i></div><b>'+pc+'%</b></div><div class="project-foot"><span class="small">'+esc(row.visible_done)+' из '+esc(row.visible_tasks)+' доступных поручений</span><span class="small">'+esc(niceDate(row.due_at))+'</span></div></button>';
 }
+const taskControls=()=>'<div class="sectionbar"><div class="chip-row" aria-label="Статусы поручений">'+[['','Все'],...Object.entries(states)].map(([s,t])=>'<button class="chip '+((taskFilter||'')===s?'active':'')+'" data-action="filter" data-filter="'+s+'" aria-pressed="'+((taskFilter||'')===s)+'">'+t+'</button>').join('')+'</div><div class="chip-row" aria-label="Вид поручений"><button class="chip '+(mineOnly?'active':'')+'" data-action="mine" aria-pressed="'+mineOnly+'">Мои поручения</button>'+[['list','Список','list'],['board','Доска','grid']].map(([v,t,i])=>'<button class="chip '+(taskView===v?'active':'')+'" data-action="view" data-view="'+v+'" aria-pressed="'+(taskView===v)+'">'+I(i)+' '+t+'</button>').join('')+'</div></div>';
+function board(){
+ const keys=taskFilter?[taskFilter]:Object.keys(states);
+ const column=s=>{const cards=rows.filter(r=>r.state===s);return '<section class="kanban-col" data-column="'+s+'"><h3>'+esc(label(s))+'<span class="count" aria-label="На странице">'+cards.length+'</span></h3>'+ (cards.map(r=>'<button class="kanban-card" data-action="detail" data-id="'+esc(r.id)+'"><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><span class="foot"><small>'+esc(niceDate(r.due_at))+'</small><small>'+r.performers.length+' исполн.</small></span></button>').join('')||'<p class="board-note">Нет задач</p>')+'</section>'};
+ const main=keys.filter(s=>!['declined','cancelled'].includes(s));
+ const rest=keys.filter(s=>['declined','cancelled'].includes(s)&&(taskFilter||rows.some(r=>r.state===s)));
+ return '<p class="small muted">Доска текущей страницы. Числа показывают только загруженные поручения.</p>'+(main.length?'<div class="kanban">'+main.map(column).join('')+'</div>':'')+(rest.length?'<div class="kanban">'+rest.map(column).join('')+'</div>':'');
+}
 function render(){
  root.setAttribute('aria-busy','false');
  for(const b of document.querySelectorAll('nav [data-route]')){b.classList.toggle('active',b.dataset.route===route);if(b.dataset.route===route)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
@@ -51,7 +60,7 @@ function render(){
  ?projectCard(row)
  :'<div class="row"><button class="task-open" style="min-width:0;overflow-wrap:anywhere;white-space:normal;text-align:left" data-action="detail" data-id="'+esc(row.id)+'">'+esc(row.title)+'</button><span class="row-main small">'+esc(niceDate(row.due_at))+'</span>'+badge(row.state)+'</div>').join('')
  :'<p class="empty">Нет записей на этой странице.</p>';
- root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>Данные PostgreSQL через Rust API</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div><section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section><div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
+ root.innerHTML='<div class="page-head"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1>'+title+'</h1><p>Данные PostgreSQL через Rust API</p></div>'+add+'</div><div class="sectionbar"><button class="ghost" data-action="reload">Обновить</button>'+ (selected?'<button class="ghost" data-action="all">Все проекты</button>':'')+'</div>'+(route==='tasks'?taskControls():'')+(route==='tasks'&&taskView==='board'?board():'<section class="'+(route==='projects'?'atlas-grid':'panel')+'">'+list+'</section>')+'<div class="actions">'+(cursor?'<button class="ghost" data-action="first">Первая страница</button>':'')+(rows.length===(route==='projects'?40:10)?'<button class="ghost" data-action="next">Следующая страница</button>':'')+'</div>';
 }
 function renderHome(){
  const unfinished=rows.filter(r=>!['done','declined','cancelled'].includes(r.state));
@@ -66,7 +75,7 @@ function renderHome(){
 async function load(){
  if(!active())return;
  const args={after:cursor};
- if(route==='tasks')args.projectId=selected;
+ if(route==='tasks'){args.projectId=selected;args.state=taskFilter;args.mine=mineOnly;}
  rows=route==='home'?await call('work/tasks',{mine:true,pageSize:10}):await call('work/'+route,args);
  if(!Array.isArray(rows))throw Error('Invalid page');
  render();
@@ -156,10 +165,13 @@ document.addEventListener('click',e=>{
  if(a==='close'){if(!busy){modal.close();modal.replaceChildren()}return}
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;modal.close();await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;modal.close();await load();return}
   if(a==='reload'){await load();return}
+  if(a==='filter'){taskFilter=b.dataset.filter||null;cursor=null;await load();return}
+  if(a==='mine'){mineOnly=!mineOnly;cursor=null;await load();return}
+  if(a==='view'){if(['list','board'].includes(b.dataset.view)){taskView=b.dataset.view;render()}return}
   if(a==='first'||a==='all'||a==='next'){if(a==='all')selected=null;cursor=a==='next'?rows.at(-1)?.id:null;await load();return}
-  if(a==='project'){route='tasks';selected=b.dataset.id;cursor=null;await load();return}
+  if(a==='project'){route='tasks';selected=b.dataset.id;cursor=null;taskFilter=null;mineOnly=false;await load();return}
   if(a==='detail'){const row=rows.find(r=>r.id===b.dataset.id);if(row)detail(row);return}
   if(a==='create'){await create();return}
   if(a==='more-projects'&&projectAfter){await projectChoices(true);return}
@@ -183,7 +195,7 @@ document.addEventListener('submit',e=>{
   }else{
     const assignees=data.getAll('assignees');if(assignees.length>30){notice('Не более 30 исполнителей');return}if(!assignees.length){notice('Выберите исполнителей');return}
     const due=get('due')?new Date(get('due')).toISOString().replace('.000Z','Z'):null;
-    await call('work/create-task',{taskId:crypto.randomUUID(),projectId:get('project'),title:get('title'),description:get('description'),assignees,due});route='tasks';selected=get('project');
+    await call('work/create-task',{taskId:crypto.randomUUID(),projectId:get('project'),title:get('title'),description:get('description'),assignees,due});route='tasks';selected=get('project');taskFilter=null;mineOnly=false;
   }
   modal.close();cursor=null;await load();notice('Создание подтверждено сервером');
  });

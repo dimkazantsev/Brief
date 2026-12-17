@@ -108,9 +108,22 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 None => false,
                 Some(v) => v.as_bool()?,
             };
+            let wanted = match body.get("state") {
+                None | Some(Value::Null) => Value::Null,
+                Some(v) => {
+                    let state = v.as_str()?;
+                    if !matches!(
+                        state,
+                        "assigned" | "in_progress" | "review" | "done" | "declined" | "cancelled"
+                    ) {
+                        return None;
+                    }
+                    v.clone()
+                }
+            };
             (
-                "task_page",
-                json!({"o":org,"p":body["projectId"],"after_id":body["after"],"page_size":task_page_size(body)?,"mine":mine}),
+                "filtered_task_page",
+                json!({"o":org,"p":body["projectId"],"after_id":body["after"],"page_size":task_page_size(body)?,"mine":mine,"wanted":wanted}),
             )
         }
         "create-project"
@@ -223,9 +236,24 @@ mod tests {
         let (_, v) = payload("/api/work/tasks", &json!({"orgId":O,"mine":true})).unwrap();
         assert_eq!(v["page_size"], 10);
         assert_eq!(v["mine"], true);
+        assert!(v["wanted"].is_null());
         assert!(payload("/api/work/tasks", &json!({"orgId":O,"pageSize":21})).is_none());
         assert!(payload("/api/work/tasks", &json!({"orgId":O,"mine":"true"})).is_none());
         assert!(!known_route("/api/work/rpc"));
+    }
+    #[test]
+    fn task_filters_are_typed_and_bounded() {
+        let body = json!({"orgId":O,"state":"done","mine":true,"pageSize":1,"after":A});
+        let (rpc, data) = payload("/api/work/tasks", &body).unwrap();
+        assert_eq!(rpc, "filtered_task_page");
+        assert_eq!(data["wanted"], "done");
+        assert_eq!(data["after_id"], A);
+        assert_eq!(data["page_size"], 1);
+        for state in [json!("all"), json!("owner"), json!(true), json!({})] {
+            let mut invalid = body.clone();
+            invalid["state"] = state;
+            assert!(payload("/api/work/tasks", &invalid).is_none());
+        }
     }
     #[test]
     fn creation_validates_identifiers_and_assignees() {

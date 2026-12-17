@@ -304,6 +304,16 @@ async function exercise(origin, provider) {
     check(restricted.visible_tasks===3&&restricted.visible_done===2&&restricted.progress===67,'Student progress must exclude hidden task');
     await student('work/history',{orgId,taskId:hiddenTask},403);
     console.log('PASS project metadata and progress scoped to visible tasks');
+    const completed=(await student('work/tasks',{orgId,projectId,state:'done',mine:true,pageSize:1})).result;
+    check(completed.length===1&&completed[0].state==='done','Filtered task first page');
+    const completedNext=(await student('work/tasks',{orgId,projectId,state:'done',mine:true,pageSize:1,after:completed[0].id})).result;
+    check(completedNext.length===1&&completedNext[0].state==='done'&&completedNext[0].id!==completed[0].id,'Filter before keyset limit');
+    const assigned=(await student('work/tasks',{orgId,projectId,state:'assigned'})).result;
+    check(assigned.length===1&&assigned[0].id===longTask,'Filtered visibility');
+    check((await owner('work/tasks',{orgId,projectId,state:'assigned',mine:true})).result.every(t=>t.id===hiddenTask),'Mine filter');
+    check((await student('work/tasks',{orgId,projectId,state:'review'})).result.length===0,'Empty filter');
+    await student('work/tasks',{orgId,state:'owner'},400);
+    console.log('PASS typed task state, mine, visibility and filter-before-pagination');
     console.log('PASS 8000 Unicode characters and transactional return reason persistence');
     console.log('PASS Rust project/task RPC, verified roles, concurrent version conflict, independent performers and pagination');
     const hist=(await student('work/history',{orgId,taskId,pageSize:20})).result;
@@ -324,6 +334,7 @@ async function exercise(origin, provider) {
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workCreateTask('QA UI Task',studentId);
     await ui.student.openWork('Поручения');
+    await ui.student.workFilterBoard('QA UI Task');
     await ui.student.workAction('QA UI Task','Принять','В работе');
     await ui.student.workAction('QA UI Task','На проверку','На проверке');
     await ui.owner.openWork('Поручения');
@@ -443,7 +454,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
