@@ -373,7 +373,8 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
             | "/api/auth/logout"
             | "/api/auth/recovery"
             | "/api/auth/reset"
-    ) && !access::known_route(&path) {
+    ) && !access::known_route(&path)
+    {
         return error(404, "not_found");
     }
     let Some(_permit) = app.permits.try_acquire().ok() else {

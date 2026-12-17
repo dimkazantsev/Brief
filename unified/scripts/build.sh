@@ -9,7 +9,7 @@ cargo +1.85.1 build --locked --offline --release --target wasm32-unknown-unknown
 mkdir -p dist/api
 cp site/index.html site/style.css site/app.mjs site/rust-core.mjs dist/
 cp target/wasm32-unknown-unknown/release/brief_core.wasm dist/
-printf '%s\n' '{"registrationEnabled":false,"environment":"qa","release":"0.8.0","engine":"rust-wasm-v1","authEngine":"disabled","authBackend":"rust-integration-tested"}' > dist/api/config
+printf '%s\n' '{"registrationEnabled":false,"environment":"qa","release":"0.8.1","engine":"rust-wasm-v1","authEngine":"disabled","authBackend":"rust-integration-tested","accessBackend":"rust-integration-tested"}' > dist/api/config
 node --check dist/app.mjs
 node --test tests/wasm.test.mjs
 wc -c dist/brief_core.wasm
