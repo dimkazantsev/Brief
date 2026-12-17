@@ -46,6 +46,11 @@ end $$;
 \ir ../026_calendar_detail.sql
 \ir ../027_calendar_export.sql
 \ir ../028_versioned_event_signup.sql
+\ir ../029_reviewed_timetable_revision.sql
+\ir ../030_timetable_preview_diff.sql
+\ir ../031_safe_timetable_refresh.sql
+\ir ../032_event_delivery.sql
+\ir ../033_timetable_provenance.sql
 
 -- Check the final schema as well as the per-migration tests.
 do $$
@@ -65,7 +70,7 @@ begin
     execute format('select exists (select from brief.%I)', tbl.tablename) into dirty;
     if dirty then raise exception 'Fixtures left in %', tbl.tablename; end if;
   end loop;
-  if n <> 33 then raise exception 'Unexpected table count % after 028', n; end if;
+  if n <> 36 then raise exception 'Unexpected table count % after 033', n; end if;
   if exists (
     select from pg_proc p where p.pronamespace = 'brief'::regnamespace and p.prosecdef
     and (('search_path=""' = any(p.proconfig)) is distinct from true
