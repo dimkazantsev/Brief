@@ -610,13 +610,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .provider
         .as_ref()
         .and_then(|_| projects::timetable_source::start_prefetch());
+    let sync = app
+        .provider
+        .as_ref()
+        .and_then(projects::timetable_source::start_sync);
     // Never log credentials, URLs from requests, cookies, tokens or provider bodies.
     let result = axum::serve(listener, Router::new().fallback(handle).with_state(app))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await;
-    if let Some(task) = prefetch {
+    for task in [prefetch, sync].into_iter().flatten() {
         task.abort();
         let _ = task.await;
     }

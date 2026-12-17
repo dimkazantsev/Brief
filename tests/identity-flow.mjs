@@ -2,7 +2,7 @@
 import {spawn, spawnSync} from 'node:child_process';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {readFileSync, copyFileSync, chmodSync} from 'node:fs';
+import {readFileSync, copyFileSync, chmodSync, writeFileSync} from 'node:fs';
 import {createServer as httpServer, request} from 'node:http';
 import {createServer as httpsServer} from 'node:https';
 import {createServer} from 'node:net';
@@ -22,6 +22,7 @@ const running = [], listeners = [];
 const mail = [];
 let timetableSourceStatus = 200;
 let timetableSourceExtra = '';
+let timetableSourceCalendar = null;
 let timetableRequests = 0;
 const syntheticCalendar = [
   'BEGIN:VCALENDAR','PRODID:-//Altai State University//Timetable Calendar//RU',
@@ -147,7 +148,7 @@ function gateway(authPort, restPort) {
       timetableRequests++;
       if(req.headers.authorization||req.headers.apikey||req.headers.cookie)return res.writeHead(403).end();
       if(timetableSourceStatus!==200)return res.writeHead(timetableSourceStatus,{'content-type':'text/html'}).end('404 Not Found');
-      return res.writeHead(200,{'content-type':'text/calendar; charset=utf-8'}).end(syntheticCalendar.replace('END:VCALENDAR',timetableSourceExtra+'END:VCALENDAR'));
+      return res.writeHead(200,{'content-type':'text/calendar; charset=utf-8'}).end((timetableSourceCalendar??syntheticCalendar).replace('END:VCALENDAR',timetableSourceExtra+'END:VCALENDAR'));
     }
     const auth = req.url.startsWith('/auth/v1/');
     if (!auth && !req.url.startsWith('/rest/v1/rpc/')) return res.writeHead(404).end();
@@ -186,7 +187,7 @@ async function confirmEmail(provider) {
 
 function client(origin) {
   const cookies = new Map();
-  return async (path, body, expected = 200) => {
+  const call = async (path, body, expected = 200) => {
     const headers = {origin, 'content-type': 'application/json'};
     headers.cookie = [...cookies].map(([key, value]) => key + '=' + value).join('; ');
     const response = await fetch(origin + '/api/' + path, {
@@ -204,6 +205,9 @@ function client(origin) {
     check(!result.access_token && !result.refresh_token, 'Token in JSON');
     return result;
   };
+  // Only the disposable test harness uses this ephemeral synthetic credential.
+  call.qaAccessToken = () => cookies.get('__Host-brief_access');
+  return call;
 }
 
 async function exercise(origin, provider) {
@@ -742,6 +746,67 @@ async function exercise(origin, provider) {
     check(preserved.length===1&&preserved[0].location==='QA updated room','Failed extraction preserved last good week');
     console.log('PASS Rust extracted table import, rejected error page and partial parse, retained last good snapshot');
     console.log('PASS timetable import, campus timezone, group isolation, replay and replacement');
+
+    // Exercise a real periodic Rust process against the isolated Auth and DB.
+    // Use the current campus week so the regression test is date-independent.
+    const campus=new Date(Date.now()+7*3600000);
+    campus.setUTCHours(0,0,0,0);
+    campus.setUTCDate(campus.getUTCDate()-(campus.getUTCDay()+6)%7);
+    const workerWeek=campus.toISOString().slice(0,10), workerDate=workerWeek.replaceAll('-','');
+    const workerGroup='QA worker';
+    const workerCalendar=syntheticCalendar.replace('QA group',workerGroup).replaceAll('20261214',workerDate);
+    const workerExtra=extraEvent('120000','133000').replaceAll('20261214',workerDate);
+    const workerPayload={...timetable,group:workerGroup,week:workerWeek};
+    const workerCount=()=>Number(sql("select count(*) from brief.group_timetable where org_id='"+orgId+"' and group_name='QA worker' and active;",'worker count'));
+    const waitFor=async(predicate,label)=>{
+      for(let i=0;i<100;i++){if(predicate())return;await delay(100)}
+      check(false,label);
+    };
+    timetableSourceCalendar=workerCalendar;
+    timetableSourceExtra=workerExtra;
+    const tokenFile=join(dir,'timetable-sync-token');
+    const accessToken=owner.qaAccessToken();
+    check(typeof accessToken==='string'&&accessToken.length>30,'Missing synthetic worker token');
+    writeFileSync(tokenFile,accessToken,{mode:0o600});
+    const workerPort=await availablePort();
+    const workerStart=timetableRequests;
+    await start('brief-auth',{
+      PORT:String(workerPort),BRIEF_AUTH_MODE:'integration',BRIEF_SYNTHETIC_ONLY:'true',
+      BRIEF_AUTH_URL:provider,BRIEF_ORIGIN:origin,BRIEF_ORG_ID:orgId,
+      BRIEF_AUTH_CA_FILE:join(dir,'ca.pem'),BRIEF_AUTH_PUBLIC_KEY:'local-gateway',
+      BRIEF_TIMETABLE_SOURCE:'synthetic',BRIEF_TIMETABLE_SYNC:JSON.stringify({group:workerGroup,source:previewRequest.source}),
+      BRIEF_TIMETABLE_SYNC_TOKEN_FILE:tokenFile,BRIEF_TIMETABLE_SYNC_TEST_SECONDS:'1',
+    },workerPort,'/api/config');
+    const workerProcess=running.at(-1);
+    try{
+      await waitFor(()=>timetableRequests>=workerStart+2,'Periodic source requests missing');
+      check(workerCount()===0,'Worker made an unreviewed first publication');
+      await owner('work/import-timetable',workerPayload);
+      await waitFor(()=>workerCount()===2,'Periodic worker failed to add a lesson');
+      const replayStart=timetableRequests;
+      await waitFor(()=>timetableRequests>=replayStart+2,'Periodic worker did not repeat');
+      check(workerCount()===2,'Worker replay duplicated lessons');
+      timetableSourceExtra='';
+      const removalStart=timetableRequests;
+      await waitFor(()=>timetableRequests>=removalStart+2,'Worker did not fetch shortened source');
+      check(workerCount()===2,'Worker removed a lesson');
+      timetableSourceStatus=404;
+      const failureStart=timetableRequests;
+      await waitFor(()=>timetableRequests>=failureStart+2,'Worker did not encounter source failure');
+      check(workerCount()===2,'Worker lost last good schedule');
+      writeFileSync(tokenFile,'invalid');
+      await delay(1200);
+      const deniedStart=timetableRequests;
+      await delay(2200);
+      check(timetableRequests===deniedStart&&workerCount()===2,'Worker used invalid credential');
+      console.log('PASS periodic Rust timetable worker, reviewed seed, additive replay, missing lesson, 404 and invalid credential');
+    }finally{
+      workerProcess.kill();
+      writeFileSync(tokenFile,'');
+      timetableSourceStatus=200;
+      timetableSourceCalendar=null;
+      timetableSourceExtra='';
+    }
     await student('access/appoint-leader',{orgId,userId:studentId,directionId},403);
     await student('access/appoint-moderator',{orgId,userId:studentId},403);
     await student('access/invite',{orgId,role:'external'},403);

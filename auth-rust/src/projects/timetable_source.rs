@@ -1,11 +1,13 @@
 //! On-demand, read-only official timetable acquisition. No student credentials,
-//! no arbitrary hosts or database writes. Prefetch is opt-in, bounded and read-only.
+//! Prefetch is bounded and read-only; scheduled additive writes are synthetic-only.
 use super::timetable_parser::{campus_weeks, parse_asu_ics, week_ordinal};
-use crate::{Provider, Response, error, field, reply, unavailable};
+use crate::{Provider, Response, error, field, reply, token_valid, unavailable};
 use reqwest::{Client, Response as HttpResponse, header, redirect::Policy};
 use serde_json::{Value, json};
 use std::{
     env,
+    io::Read,
+    path::Path,
     sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -90,6 +92,95 @@ pub(crate) fn start_prefetch() -> Option<tokio::task::JoinHandle<()>> {
             // Fail closed on source errors. The committed DB snapshot is untouched.
             if let Ok(mut cache) = CACHE.lock() {
                 *cache = snapshot;
+            }
+        }
+    }))
+}
+
+// Only an explicitly configured, short-lived QA credential is accepted.
+// A future production worker requires its own restricted identity and approval.
+fn sync_token(path: &Path) -> Option<String> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > 4096 {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return None;
+        }
+    }
+    let mut token = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(4097)
+        .read_to_string(&mut token)
+        .ok()?;
+    let token = token.trim();
+    token_valid(token).then(|| token.to_owned())
+}
+
+pub(crate) fn start_sync(provider: &Provider) -> Option<tokio::task::JoinHandle<()>> {
+    if env::var("BRIEF_AUTH_MODE").as_deref() != Ok("integration")
+        || env::var("BRIEF_SYNTHETIC_ONLY").as_deref() != Ok("true")
+        || env::var_os("VERCEL").is_some()
+        || provider.url.host_str() != Some("127.0.0.1")
+        || env::var("BRIEF_TIMETABLE_SOURCE").as_deref() != Ok("synthetic")
+    {
+        return None;
+    }
+    let (url, group) = prefetch_config(&env::var("BRIEF_TIMETABLE_SYNC").ok()?)?;
+    if url != format!("{BASE}7/1/?file=1.ics") {
+        return None;
+    }
+    let token_file = std::path::PathBuf::from(env::var_os("BRIEF_TIMETABLE_SYNC_TOKEN_FILE")?);
+    let interval = match env::var("BRIEF_TIMETABLE_SYNC_TEST_SECONDS") {
+        Ok(value) => Duration::from_secs(value.parse::<u64>().ok()?.clamp(1, 60)),
+        Err(_) => REFRESH,
+    };
+    let provider = provider.clone();
+    Some(tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(interval);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            let Ok(_permit) = FETCH_PERMIT.try_acquire() else {
+                continue;
+            };
+            let Some(token) = sync_token(&token_file) else {
+                continue;
+            };
+            if !matches!(provider.identity(&token).await, Ok(Some(_))) {
+                continue;
+            }
+            let allowed = provider
+                .post(
+                    "/rest/v1/rpc/can_moderate",
+                    json!({"o":provider.org.to_string()}),
+                    Some(&token),
+                )
+                .await
+                .is_ok_and(|r| r.ok() && r.body == Value::Bool(true));
+            if !allowed {
+                continue;
+            }
+            let Some(weeks) = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|d| campus_weeks(d.as_secs()))
+            else {
+                continue;
+            };
+            let Some(raw) = synthetic_load(&provider, &url).await else {
+                continue;
+            };
+            for week in weeks {
+                if let Some(data) = preview_rows(&raw, &group, &week) {
+                    // Existing RPC checks membership again and locks the week.
+                    // It cannot create the first snapshot, retire or overlap lessons.
+                    let _ = safe_refresh(&provider, data, &token).await;
+                }
             }
         }
     }))
