@@ -387,8 +387,14 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     let Some(_permit) = app.permits.try_acquire().ok() else {
         return error(429, "try_later");
     };
+    // An 8000-character description can require 48000 bytes of escaped JSON.
+    let body_limit = if path == "/api/work/create-task" {
+        64 * 1024
+    } else {
+        MAX_BODY
+    };
     let bytes =
-        match tokio::time::timeout(Duration::from_secs(5), to_bytes(req.into_body(), MAX_BODY))
+        match tokio::time::timeout(Duration::from_secs(5), to_bytes(req.into_body(), body_limit))
             .await
         {
             Ok(Ok(bytes)) => bytes,

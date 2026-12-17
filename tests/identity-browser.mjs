@@ -11,6 +11,11 @@ const pages = new Map([
   ['/style.css', 'text/css'],
   ['/registration.css', 'text/css'],
 ]);
+const workPages = new Map([
+  ['/work.html',['work.html','text/html']],
+  ['/work-live.mjs',['work-live.mjs','text/javascript']],
+  ['/work-style.css',['style.css','text/css']],
+]);
 const headers = JSON.parse(readFileSync('public/vercel.json')).headers[0].headers;
 
 export function localUI(listener, orgId) {
@@ -21,6 +26,13 @@ export function localUI(listener, orgId) {
       return;
     }
     if (req.url.startsWith('/api/')) return listener(req, res);
+    if (process.env.BRIEF_RUST_AUTH_BIN && workPages.has(req.url)) {
+      const [file,type]=workPages.get(req.url);
+      for (const {key,value} of headers) res.setHeader(key,value);
+      res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store'});
+      res.end(readFileSync('unified/site/'+file));
+      return;
+    }
     if (!pages.has(req.url)) return res.writeHead(404).end();
     for (const {key, value} of headers) res.setHeader(key, value);
     res.writeHead(200, {'Content-Type': pages.get(req.url) + '; charset=utf-8'});
@@ -118,6 +130,37 @@ export async function browsers({dir, origin, port, running, check}) {
         await button('Сохранить пароль');
         await see('Пароль изменён. Войдите заново.');
         return code;
+      },
+      async openWork(heading) {
+        await run('/url',{url:origin+'/work.html'},'open connected work');
+        await see('Сервер подключен');
+        if(heading==='Поручения') await button('Задачи');
+        await see(heading);
+        check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth <= innerWidth + 1',args:[]},'work width'),'Work overflow');
+      },
+      async workCreateProject(title) {
+        await button('Новый проект');
+        await fill("//form[@id='create-project']//input[@name='title']",title);
+        await button('Создать проект');
+        await see(title);
+      },
+      async workCreateTask(title) {
+        await button('Задачи');
+        await button('Новое поручение');
+        await fill("//form[@id='create-task']//input[@name='title']",title);
+        // The only student in this temporary organization is already selected.
+        await button('Назначить');
+        await see(title);
+      },
+      async workAction(title,action,state) {
+        await button(title);
+        await button(action);
+        await see(state);
+        await button('Закрыть');
+      },
+      async returnRegistration() {
+        await run('/url',{url:origin+'/registration.html'},'restore registration');
+        await see('Выйти');
       },
       async logout(close = true) {
         await button('Выйти');

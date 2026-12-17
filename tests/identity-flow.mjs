@@ -274,6 +274,7 @@ async function exercise(origin, provider) {
     check((await student('work/task-action',{orgId,taskId,version:2,action:'submit'})).result.state==='review','Submit');
     await owner('work/task-action',{orgId,taskId,version:3,action:'return'},400);
     check((await owner('work/task-action',{orgId,taskId,version:3,action:'return',reason:'QA revision'})).result.state==='in_progress','Return');
+    check(sql("select count(*) from brief.audit_events where org_id='"+orgId+"' and object_id='"+taskId+"' and action='task.return' and reason='QA revision';",'return audit')==='1','Return reason not persisted');
     await student('work/task-action',{orgId,taskId,version:4,action:'submit'});
     check((await owner('work/task-action',{orgId,taskId,version:5,action:'approve'})).result.state==='done','Approve');
     await student('work/task-action',{orgId,taskId,version:6,action:'accept'},400);
@@ -289,7 +290,24 @@ async function exercise(origin, provider) {
     const first=(await owner('work/tasks',{orgId,projectId,pageSize:1})).result;
     const next=(await owner('work/tasks',{orgId,projectId,pageSize:1,after:first[0].id})).result;
     check(first.length===1&&next.length===1&&first[0].id!==next[0].id,'Keyset pages');
+    const longTask=randomUUID(),description='\u0410'.repeat(8000);
+    await owner('work/create-task',{orgId,projectId,taskId:longTask,title:'QA long task',description,assignees:[studentId]});
+    check((await owner('work/tasks',{orgId,projectId,pageSize:20})).result.find(t=>t.id===longTask)?.description===description,'Long description lost');
+    await owner('work/create-task',{orgId,projectId,taskId:randomUUID(),title:'QA oversized',description:description+'A',assignees:[studentId]},400);
+    console.log('PASS 8000 Unicode characters and transactional return reason persistence');
     console.log('PASS Rust project/task RPC, verified roles, concurrent version conflict, independent performers and pagination');
+    await ui.owner.openWork('Проекты');
+    await ui.owner.workCreateProject('QA UI Project');
+    await ui.owner.workCreateTask('QA UI Task');
+    await ui.student.openWork('Поручения');
+    await ui.student.workAction('QA UI Task','Принять','В работе');
+    await ui.student.workAction('QA UI Task','На проверку','На проверке');
+    await ui.owner.openWork('Поручения');
+    await ui.owner.workAction('QA UI Task','Одобрить','Выполнена');
+    check(sql("select count(*) from brief.tasks where org_id='"+orgId+"' and title='QA UI Task' and state='done';",'UI persisted task')==='1','UI task not persisted');
+    await ui.owner.returnRegistration();
+    await ui.student.returnRegistration();
+    console.log('PASS connected work UI in real Chrome, creation, independent session, transitions and DB persistence');
     await student('access/appoint-leader',{orgId,userId:studentId,directionId},403);
     await student('access/appoint-moderator',{orgId,userId:studentId},403);
     await student('access/invite',{orgId,role:'external'},403);
@@ -391,7 +409,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {
