@@ -113,7 +113,9 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                 json!({"o":org,"p":body["projectId"],"after_id":body["after"],"page_size":task_page_size(body)?,"mine":mine}),
             )
         }
-        "create-project" if uuid(project) && uuid(direction) && text(title, 2, 150) && due_date(body) => {
+        "create-project"
+            if uuid(project) && uuid(direction) && text(title, 2, 150) && due_date(body) =>
+        {
             let description = match body.get("description") {
                 None => "",
                 Some(v) => v.as_str()?,
@@ -179,7 +181,8 @@ pub(super) fn project_progress(rows: &mut Value) -> Option<()> {
         } else {
             ((u128::from(done) * 100 + u128::from(total) / 2) / u128::from(total)) as u64
         };
-        row.as_object_mut()?.insert("progress".into(), json!(percent));
+        row.as_object_mut()?
+            .insert("progress".into(), json!(percent));
     }
     Some(())
 }
@@ -202,7 +205,8 @@ mod tests {
         invalid = p;
         invalid["due"] = json!("infinity");
         assert!(payload("/api/work/create-project", &invalid).is_none());
-        let mut rows = json!([{"visible_tasks":3,"visible_done":2},{"visible_tasks":0,"visible_done":0}]);
+        let mut rows =
+            json!([{"visible_tasks":3,"visible_done":2},{"visible_tasks":0,"visible_done":0}]);
         project_progress(&mut rows).unwrap();
         assert_eq!(rows[0]["progress"], 67);
         assert_eq!(rows[1]["progress"], 0);
