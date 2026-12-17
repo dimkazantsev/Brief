@@ -250,7 +250,9 @@ impl Provider {
             2 * 1024 * 1024
         } else if matches!(
             path,
-            "/rest/v1/rpc/project_summary_page" | "/rest/v1/rpc/task_result_page" | "/rest/v1/rpc/published_event_page"
+            "/rest/v1/rpc/project_summary_page"
+                | "/rest/v1/rpc/task_result_page"
+                | "/rest/v1/rpc/published_event_page"
         ) {
             512 * 1024
         } else {
