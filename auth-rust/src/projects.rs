@@ -276,7 +276,9 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             if let Some(expected) = body.get("expectedRevision") {
                 let expected = expected.as_str()?;
                 if expected.len() != 64
-                    || !expected.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    || !expected
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
                     || body.get("confirmed") != Some(&Value::Bool(true))
                 {
                     return None;
