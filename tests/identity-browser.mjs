@@ -174,6 +174,19 @@ export async function browsers({dir, origin, port, running, check}) {
         await workReady();
         await see(title);
       },
+      async workCalendar(title) {
+        await run('/goog/cdp/execute',{cmd:'Emulation.setTimezoneOverride',params:{timezoneId:'UTC'}},'calendar timezone');
+        await workNav('calendar');
+        await see('Календарь');
+        await workReady();
+        const day=await run('/execute/sync',{script:"return (new Date().getDay()+6)%7",args:[]},'calendar day');
+        const selector="//div[contains(@class,'mobile-days')]//button[@data-day='"+day+"']";
+        await run(await element(selector,'calendar today')+'/click',{},'calendar today');
+        await workReady();
+        await element("//div[contains(@class,'week-mobile')]//button[@data-action='detail'][.//strong[.='"+title+"']]",'personal deadline');
+        check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth<=innerWidth+1',args:[]},'calendar width'),'Calendar overflow');
+        await workNav('tasks');
+      },
       async workFilterBoard(title) {
         await run(await element("//button[@data-action='filter' and @data-filter='done']",'completed filter')+'/click',{},'completed filter');
         await element("//button[@data-action='filter' and @data-filter='done' and @aria-pressed='true']",'completed selected');

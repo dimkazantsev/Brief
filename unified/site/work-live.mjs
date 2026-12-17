@@ -3,7 +3,7 @@
 import { I, navs, brand, navigationButton } from './shell.mjs';
 const $=s=>document.querySelector(s);
 const workspace=$('#root');
-const available=new Set(['home','projects','tasks']);
+const available=new Set(['home','projects','tasks','calendar']);
 const navigation=()=>navs.map(([label,r,icon])=>navigationButton(label,r,icon,'home',!available.has(r))).join('');
 workspace.innerHTML=`<header class="top"><div class="top-inner"><button class="logo" data-route="home" aria-label="БРИФ, главная">${brand}</button><nav class="nav" aria-label="Основные разделы">${navigation()}</nav><div class="tools"><a class="ghost" href="/registration.html">${I('user')}<span>Аккаунт</span></a></div></div></header><main class="wrap"><div class="crumb"><span>БРИФ / Рабочее пространство</span><span class="right" id="connection" role="status">Подключение</span></div><div id="work" aria-busy="true"><p>Проверяем сессию…</p></div><footer class="footer"><span>БРИФ · Университетское пространство</span><span>Изолированный синтетический стенд</span></footer></main><nav class="mobile-nav" aria-label="Мобильные разделы">${navigation()}</nav>`;
 const root=$('#work'), modal=$('#modal');
@@ -15,6 +15,7 @@ let orgId,context,route='home',rows=[],cursor=null,busy=false,selected=null,proj
 let historyRows=[], historyTask=null, projectAfter=null, memberAfter=null, chosen=new Set();
 let taskFilter=null, mineOnly=false, taskView='list';
 let resultRows=[],resultTask=null;
+let weekOffset=0,dayIndex=0;
 const notice=(text)=>{$('#notice').textContent=text;$('#notice').hidden=false};
 async function request(path,body){
  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:body===undefined?{}:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
@@ -49,12 +50,37 @@ function board(){
  const rest=keys.filter(s=>['declined','cancelled'].includes(s)&&(taskFilter||rows.some(r=>r.state===s)));
  return '<p class="small muted">Доска текущей страницы. Числа показывают только загруженные поручения.</p>'+(main.length?'<div class="kanban">'+main.map(column).join('')+'</div>':'')+(rest.length?'<div class="kanban">'+rest.map(column).join('')+'</div>':'');
 }
+function weekBounds(){
+ const start=new Date();start.setHours(0,0,0,0);start.setDate(start.getDate()-(start.getDay()+6)%7+weekOffset*7);
+ const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(d.getDate()+i);return d});
+ const end=new Date(start);end.setDate(end.getDate()+7);
+ return {days,start,end};
+}
+const utc=d=>d.toISOString().replace('.000Z','Z');
+const dayKey=d=>[d.getFullYear(),d.getMonth(),d.getDate()].join('/');
+const timeOf=v=>new Date(v).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+function renderCalendar(){
+ const {days}=weekBounds();
+ const grouped=days.map(d=>rows.filter(r=>dayKey(new Date(r.due_at))===dayKey(d)).sort((a,b)=>Date.parse(a.due_at)-Date.parse(b.due_at)));
+ const names=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+ const card=r=>'<button class="cal-card deadline" data-action="detail" data-id="'+esc(r.id)+'"><small>'+esc(timeOf(r.due_at))+'</small><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>'+esc(label(r.state))+'</small></button>';
+ const agenda=i=>'<div class="timeline">'+(grouped[i].map(r=>'<button class="event" data-action="detail" data-id="'+esc(r.id)+'"><time>'+esc(timeOf(r.due_at))+'</time><span class="pin"></span><span><strong style="overflow-wrap:anywhere">'+esc(r.title)+'</strong><small>Срок поручения</small></span></button>').join('')||'<p class="empty">Нет сроков на этой странице.</p>')+'</div>';
+ const range=days[0].toLocaleDateString('ru-RU',{day:'numeric',month:'short'})+' — '+days[6].toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'});
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ root.innerHTML=`<div class="page-head rhythm-head"><div><div class="eyebrow">ВРЕМЯ / ПЛАНИРОВАНИЕ</div><h1>Календарь</h1><p>Мои активные поручения. Часовой пояс: ${esc(zone)}.</p></div><button class="ghost" data-action="reload">Обновить</button></div>
+ <div class="calendar-layout"><section class="panel"><div class="week-toolbar"><h2>${esc(range)}</h2><div class="controls"><button class="square" data-action="week" data-offset="-1" aria-label="Предыдущая неделя">${I('left')}</button><button class="ghost" data-action="today">Сегодня</button><button class="square" data-action="week" data-offset="1" aria-label="Следующая неделя">${I('chev')}</button></div></div>
+ <div class="week-grid">${days.map((d,i)=>'<div class="day-col '+(dayIndex===i?'active':'')+'"><button class="day-select" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong></button>'+ (grouped[i].map(card).join('')||'<div class="day-empty">Нет сроков</div>')+'</div>').join('')}</div>
+ <div class="week-mobile"><div class="mobile-days">${days.map((d,i)=>'<button class="'+(dayIndex===i?'active':'')+'" data-action="day" data-day="'+i+'" aria-pressed="'+(dayIndex===i)+'"><span>'+names[i]+'</span><strong>'+d.getDate()+'</strong><span>'+grouped[i].length+'</span></button>').join('')}</div>${agenda(dayIndex)}</div>
+ <div class="week-legend"><span><i class="dot" style="background:#6754cc"></i> Сроки поручений</span></div></section><aside class="calendar-aside vstack"><div class="panel day-card"><div class="eyebrow">ВЫБРАННЫЙ ДЕНЬ</div><strong class="num">${days[dayIndex].getDate()}</strong><h2>${esc(days[dayIndex].toLocaleDateString('ru-RU',{weekday:'long',month:'long'}))}</h2><p class="muted">${grouped[dayIndex].length} сроков на странице</p></div><section class="panel panel-pad"><h2>Повестка дня</h2>${agenda(dayIndex)}</section></aside></div>
+ <p class="small muted">Показаны сроки загруженных поручений. Мероприятия и консультации еще не подключены.</p><div class="actions">${cursor?'<button class="ghost" data-action="first">Первая страница</button>':''}${rows.length===10?'<button class="ghost" data-action="next">Следующая страница</button>':''}</div>`;
+}
 function render(){
  root.setAttribute('aria-busy',String(busy));
  for(const b of document.querySelectorAll('nav [data-route]')){b.classList.toggle('active',b.dataset.route===route);if(b.dataset.route===route)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
  if(route==='home'){
   renderHome();return;
  }
+ if(route==='calendar'){renderCalendar();return}
  const title=route==='projects'?'Проекты':'Поручения';
  const add=manager()?'<button class="btn" data-action="create">'+(route==='projects'?'Новый проект':'Новое поручение')+'</button>':'';
  const list=rows.length?rows.map(row=>route==='projects'
@@ -77,6 +103,7 @@ async function load(){
  if(!active())return;
  const args={after:cursor};
  if(route==='tasks'){args.projectId=selected;args.state=taskFilter;args.mine=mineOnly;}
+ if(route==='calendar'){const {start,end}=weekBounds();args.start=utc(start);args.end=utc(end);args.pageSize=10;}
  rows=route==='home'?await call('work/tasks',{mine:true,pageSize:10}):await call('work/'+route,args);
  if(!Array.isArray(rows))throw Error('Invalid page');
  render();
@@ -183,8 +210,11 @@ document.addEventListener('click',e=>{
  if(a==='close'){if(!busy){modal.close();modal.replaceChildren()}return}
  if(!a&&!b.dataset.route)return;
  void exclusive(async()=>{
-  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;modal.close();await load();return}
+  if(b.dataset.route){if(!available.has(b.dataset.route))return;route=b.dataset.route;selected=null;cursor=null;taskFilter=null;mineOnly=false;if(route==='calendar'){weekOffset=0;dayIndex=(new Date().getDay()+6)%7}modal.close();await load();return}
   if(a==='reload'){await load();return}
+  if(route==='calendar'&&a==='week'){const shift=Number(b.dataset.offset);if(shift===1||shift===-1){weekOffset+=shift;cursor=null;await load()}return}
+  if(route==='calendar'&&a==='today'){weekOffset=0;dayIndex=(new Date().getDay()+6)%7;cursor=null;await load();return}
+  if(route==='calendar'&&a==='day'){const i=Number(b.dataset.day);if(Number.isInteger(i)&&i>=0&&i<7){dayIndex=i;render()}return}
   if(a==='filter'){taskFilter=b.dataset.filter||null;cursor=null;await load();return}
   if(a==='mine'){mineOnly=!mineOnly;cursor=null;await load();return}
   if(a==='view'){if(['list','board'].includes(b.dataset.view)){taskView=b.dataset.view;render()}return}

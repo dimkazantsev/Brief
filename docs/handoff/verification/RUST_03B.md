@@ -46,3 +46,7 @@
 
 ## Второй прогон 0.9.3
 Коммит 888e28baee48cc7019698aa9720c82305a1dfaf7. Check и WASM success, 16/16 Rust, Clippy, fmt и серверные проверки снимков результата success. [Rust CI](https://github.com/dimkazantsev/Brief/actions/runs/49991414538) остановлен в Chrome на шаге Принять (HTTP 404 WebDriver). Вероятная причина: тест искал заголовок задачи до окончания асинхронной смены фильтра и мог нажать еще заблокированную кнопку. Новый срез отмечает рабочее пространство aria-busy до завершения операции, запрещает закрытие диалога во время мутации через Escape, ожидает активный фильтр, незаблокированную карточку и открытый диалог в браузерной проверке. Причина и исправление должны быть подтверждены повторным E2E. CSS, SQL и Rust API не менялись. Публикация 0.9.3 только после всех проверок.
+
+
+## Проверенный выпуск 0.9.3
+Коммит 9307cfea89f963c66a376c62943261170b266dbb, все три workflow success: [Rust и реальный Chrome](https://github.com/dimkazantsev/Brief/actions/runs/49992283659), [WASM](https://github.com/dimkazantsev/Brief/actions/runs/49992283681), [Check](https://github.com/dimkazantsev/Brief/actions/runs/49992283691). Rust 16/16, E2E сценарий принятия после фильтрации, отправка и чтение результата, история, PostgreSQL. Vercel QA READY: https://brief-ip9iqdsfu-richard-alabama-3123.vercel.app/. /api/config HTTP 200, release 0.9.3, registrationEnabled=false. Только демо. Полная визуальная приемка подключенных экранов, повторяющиеся задачи, вложения, уведомления, самосогласование и прочие требования R04 остаются открытыми.

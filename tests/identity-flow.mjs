@@ -341,10 +341,28 @@ async function exercise(origin, provider) {
     check(Object.keys(firstCandidate[0]).sort().join(',')==='display_name,user_id','Candidate data minimization');
     check((await student('work/managed-projects',{orgId})).result.length===0,'Student managed projects');
     console.log('PASS scoped audit history, foreign cursor denial, minimal assignment directory and paging');
+    const now=new Date();
+    const monday=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()));
+    monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+    const nextWeek=new Date(monday);nextWeek.setUTCDate(nextWeek.getUTCDate()+7);
+    const stamp=d=>d.toISOString().replace('.000Z','Z');
+    const due=new Date(now);due.setUTCHours(12,0,0,0);
+    const calendarId=randomUUID(),hiddenCalendarId=randomUUID();
+    await owner('work/create-task',{orgId,projectId,taskId:calendarId,title:'QA calendar deadline',due:stamp(due),assignees:[studentId]});
+    await owner('work/create-task',{orgId,projectId,taskId:hiddenCalendarId,title:'QA owner calendar deadline',due:stamp(due),assignees:[ownerId]});
+    const range={orgId,start:stamp(monday),end:stamp(nextWeek)};
+    const calendar=(await student('work/calendar',range)).result;
+    check(calendar.length===1&&calendar[0].id===calendarId,'Personal calendar visibility');
+    check((await owner('work/calendar',range)).result.every(t=>t.id!==calendarId),'Owner personal calendar');
+    check((await student('work/calendar',{...range,after:calendarId})).result.length===0,'Calendar keyset');
+    await student('work/calendar',{...range,orgId:randomUUID()},403);
+    await student('work/calendar',{...range,end:'2099-01-01T00:00:00Z'},400);
+    await student('work/calendar',{...range,pageSize:21},400);
     await ui.owner.openWork('Проекты');
     await ui.owner.workCreateProject('QA UI Project');
     await ui.owner.workCreateTask('QA UI Task',studentId);
     await ui.student.openWork('Поручения');
+    await ui.student.workCalendar('QA calendar deadline');
     await ui.student.workFilterBoard('QA UI Task');
     await ui.student.workAction('QA UI Task','Принять','В работе');
     await ui.student.workAction('QA UI Task','На проверку','На проверке');
@@ -466,7 +484,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

@@ -243,7 +243,10 @@ impl Provider {
         }
         let mut response = request.send().await.map_err(|_| ())?;
         let status = response.status().as_u16();
-        let limit = if path == "/rest/v1/rpc/filtered_task_page" {
+        let limit = if matches!(
+            path,
+            "/rest/v1/rpc/filtered_task_page" | "/rest/v1/rpc/calendar_task_page"
+        ) {
             2 * 1024 * 1024
         } else if matches!(
             path,

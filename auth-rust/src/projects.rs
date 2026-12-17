@@ -19,6 +19,7 @@ const ROUTES: &[&str] = &[
     "managed-projects",
     "submit-result",
     "results",
+    "calendar",
 ];
 
 pub(super) fn known_route(path: &str) -> bool {
@@ -44,7 +45,10 @@ fn due_date(body: &Value) -> bool {
     if optional(body, "due") {
         return true;
     }
-    let b = field(body, "due").as_bytes();
+    utc_timestamp(field(body, "due"))
+}
+fn utc_timestamp(value: &str) -> bool {
+    let b = value.as_bytes();
     if b.len() != 20 {
         return false;
     }
@@ -136,6 +140,17 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
             "project_summary_page",
             json!({"o":org,"after_id":body["after"],"page_size":bounded_page(body,40)?}),
         ),
+        "calendar" if cursor(body) => {
+            let start = field(body, "start");
+            let end = field(body, "end");
+            if !utc_timestamp(start) || !utc_timestamp(end) || start >= end {
+                return None;
+            }
+            (
+                "calendar_task_page",
+                json!({"o":org,"window_start":start,"window_end":end,"after_id":body["after"],"page_size":task_page_size(body)?}),
+            )
+        }
         "history" if uuid(task) && cursor(body) => (
             "task_history",
             json!({"o":org,"t":task,"after_id":body["after"],"page_size":bounded_page(body,20)?}),
@@ -270,6 +285,23 @@ mod tests {
     const O: &str = "20000000-0000-0000-0000-000000000001";
     const A: &str = "10000000-0000-0000-0000-000000000001";
     const B: &str = "10000000-0000-0000-0000-000000000002";
+    #[test]
+    fn calendar_range_is_explicit_and_bounded() {
+        let body = json!({"orgId":O,"start":"2026-12-14T00:00:00Z","end":"2026-12-21T00:00:00Z","pageSize":10});
+        let (rpc, data) = payload("/api/work/calendar", &body).unwrap();
+        assert_eq!(rpc, "calendar_task_page");
+        assert_eq!(data["window_start"], "2026-12-14T00:00:00Z");
+        assert_eq!(data["page_size"], 10);
+        let mut invalid = body.clone();
+        invalid["pageSize"] = json!(21);
+        assert!(payload("/api/work/calendar", &invalid).is_none());
+        invalid = body.clone();
+        invalid["end"] = json!("2026-12-14T00:00:00Z");
+        assert!(payload("/api/work/calendar", &invalid).is_none());
+        invalid = body;
+        invalid["start"] = json!("infinity");
+        assert!(payload("/api/work/calendar", &invalid).is_none());
+    }
     #[test]
     fn project_metadata_and_visible_progress() {
         let p = json!({"orgId":O,"projectId":A,"directionId":B,"title":"QA","description":"Details","due":"2026-12-18T10:00:00Z"});
