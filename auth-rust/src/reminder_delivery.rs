@@ -1,7 +1,7 @@
 //! Synthetic-only notification transport. No external addresses or account tokens
 //! are sent to the receiver. Production needs an approved provider and consent.
 use crate::{Provider, field, projects::timetable_source::sync_token};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{env, path::PathBuf, time::Duration};
 
 fn valid_key(key: &str) -> bool {
