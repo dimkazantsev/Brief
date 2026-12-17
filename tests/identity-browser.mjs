@@ -92,9 +92,13 @@ export async function browsers({dir, origin, port, running, check}) {
     async function fill(xpath, text) {
       await run(await element(xpath, 'field') + '/value', {text}, 'input');
     }
+    async function workReady() {
+      await element("//*[@id='work' and @aria-busy='false']",'workspace ready');
+    }
     async function workNav(route) {
       const nav=width<700?'mobile-nav':'nav';
       await run(await element("//nav[contains(concat(' ',normalize-space(@class),' '),' "+nav+" ')]//button[@data-route='"+route+"']",route)+'/click',{},route);
+      await workReady();
     }
     const see = label => element("//*[normalize-space(text())='" + label + "']", label);
     return {
@@ -167,6 +171,7 @@ export async function browsers({dir, origin, port, running, check}) {
         const chosen=await run('/execute/sync',{script:"const f=document.querySelector('#create-task'); const s=f.elements.project; const opt=[...s.options].find(o=>o.textContent==='QA UI Project'); if(!opt)return false; s.value=opt.value; for(const c of f.querySelectorAll('input[name=assignees]'))c.checked=c.value===arguments[0]; return [...f.querySelectorAll('input[name=assignees]:checked')].length===1;",args:[studentId]},'select project and performer');
         check(chosen,'Missing task assignment choice');
         await button('Назначить');
+        await workReady();
         await see(title);
       },
       async workFilterBoard(title) {
@@ -174,28 +179,39 @@ export async function browsers({dir, origin, port, running, check}) {
         await element("//button[@data-action='filter' and @data-filter='done' and @aria-pressed='true']",'completed selected');
         check(await run('/execute/sync',{script:"return !Array.from(document.querySelectorAll('#work .task-open')).some(b=>b.textContent===arguments[0]);",args:[title]},'filtered out assigned task'),'Wrong task in done filter');
         await run(await element("//button[@data-action='filter' and @data-filter='assigned']",'assigned filter')+'/click',{},'assigned filter');
+        await workReady();
+        await element("//*[@id='work']//button[@data-action='filter' and @data-filter='assigned' and @aria-pressed='true' and not(@disabled)]",'assigned selected');
         await see(title);
         await run(await element("//button[@data-action='view' and @data-view='board']",'board')+'/click',{},'board');
         await element("//section[@data-column='assigned']//button[.//strong[.='"+title+"']]",'assigned card');
         check(await run('/execute/sync',{script:'return document.documentElement.scrollWidth <= innerWidth+1',args:[]},'board width'),'Board overflow');
         await run(await element("//button[@data-action='view' and @data-view='list']",'list')+'/click',{},'list');
         await run(await element("//button[@data-action='filter' and @data-filter='']",'all filter')+'/click',{},'all filter');
+        await workReady();
+        await element("//*[@id='work']//button[@data-action='filter' and @data-filter='' and @aria-pressed='true' and not(@disabled)]",'all selected');
         await see(title);
       },
       async workAction(title,action,state) {
-        await button(title);
-        await button(action);
+        await workReady();
+        const target=await element("//*[@id='work' and @aria-busy='false']//button[@data-action='detail' and not(@disabled) and normalize-space(.)='"+title+"']",'ready task '+title);
+        await run(target+'/click',{},'open task');
+        await element("//dialog[@open]//h2[@id='modal-title' and normalize-space(.)='"+title+"']",'task dialog open');
+        await workReady();
+        await run(await element("//dialog[@open]//button[@data-action='transition' and not(@disabled) and normalize-space(.)='"+action+"']",action)+'/click',{},action);
         if(action==='На проверку'){
           await fill("//form[@id='submit-result']//textarea[@name='result']",'QA UI result');
           await fill("//form[@id='submit-result']//input[@name='links'][1]",'https://example.invalid/ui');
           await button('Отправить на проверку');
         }
+        await workReady();
         await element("//dialog[@open]//span[@data-status='"+state+"']",'updated task state');
         if(action==='Одобрить'){
           await button('Результаты');
+          await workReady();
           await see('QA UI result');
           await element("//dialog[@open]//a[@href='https://example.invalid/ui' and @rel='noopener noreferrer']",'external result link');
           await button('История');
+          await workReady();
           await see('Результат одобрен');
           await see('Поручение создано');
         }

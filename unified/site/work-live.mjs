@@ -50,7 +50,7 @@ function board(){
  return '<p class="small muted">Доска текущей страницы. Числа показывают только загруженные поручения.</p>'+(main.length?'<div class="kanban">'+main.map(column).join('')+'</div>':'')+(rest.length?'<div class="kanban">'+rest.map(column).join('')+'</div>':'');
 }
 function render(){
- root.setAttribute('aria-busy','false');
+ root.setAttribute('aria-busy',String(busy));
  for(const b of document.querySelectorAll('nav [data-route]')){b.classList.toggle('active',b.dataset.route===route);if(b.dataset.route===route)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
  if(route==='home'){
   renderHome();return;
@@ -170,14 +170,15 @@ async function mutate(taskId,action,reason,result=null){
 async function exclusive(fn){
  if(busy||!active())return;
  busy=true;
+ root.setAttribute('aria-busy','true');
  const controls=[...document.querySelectorAll('button')].filter(b=>!b.disabled);
  for(const b of controls)b.disabled=true;
  const fields=[...modal.querySelectorAll('input,select,textarea')].filter(x=>!x.disabled);
  for(const x of fields)x.disabled=true;
- try{await fn()}catch(e){fail(e)}finally{busy=false;for(const b of controls)if(b.isConnected)b.disabled=false;for(const x of fields)if(x.isConnected)x.disabled=false}
+ try{await fn()}catch(e){fail(e)}finally{busy=false;for(const b of controls)if(b.isConnected)b.disabled=false;for(const x of fields)if(x.isConnected)x.disabled=false;root.setAttribute('aria-busy','false')}
 }
 document.addEventListener('click',e=>{
- const b=e.target.closest('button');if(!b)return;
+ const b=e.target.closest('button');if(!b||b.disabled||busy)return;
  const a=b.dataset.action;
  if(a==='close'){if(!busy){modal.close();modal.replaceChildren()}return}
  if(!a&&!b.dataset.route)return;
@@ -205,6 +206,7 @@ document.addEventListener('click',e=>{
   }
  });
 });
+modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 document.addEventListener('submit',e=>{
  const f=e.target;if(!['create-project','create-task','reason','submit-result'].includes(f.id))return;e.preventDefault();
  const data=new FormData(f),get=k=>String(data.get(k)||'').trim();
