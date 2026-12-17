@@ -274,6 +274,10 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                     return None;
                 }
             }
+            let source = match body.get("source") {
+                Some(v) => Some(timetable_source::export_url(v.as_str()?)?),
+                None => None,
+            };
             if let Some(expected) = body.get("expectedRevision") {
                 let expected = expected.as_str()?;
                 if expected.len() != 64
@@ -285,13 +289,13 @@ pub(super) fn payload(path: &str, body: &Value) -> Option<(&'static str, Value)>
                     return None;
                 }
                 (
-                    "import_group_timetable_reviewed",
-                    json!({"o":org,"g":group,"w":week,"entries":entries,"expected":expected}),
+                    "import_group_timetable_tracked",
+                    json!({"o":org,"g":group,"w":week,"entries":entries,"expected":expected,"s":source}),
                 )
             } else {
                 (
-                    "import_group_timetable",
-                    json!({"o":org,"g":group,"w":week,"entries":entries}),
+                    "import_group_timetable_tracked",
+                    json!({"o":org,"g":group,"w":week,"entries":entries,"expected":null,"s":source}),
                 )
             }
         }

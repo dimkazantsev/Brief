@@ -403,6 +403,8 @@ document.addEventListener('click',e=>{
     const diff=preview.diff;
     if(!diff||!['added','removed','retained'].every(k=>Number.isSafeInteger(diff[k])&&diff[k]>=0))throw Error('Invalid diff');
     status.textContent='Получено занятий '+preview.entries.length+'. Добавится '+diff.added+', исчезнет '+diff.removed+', останется '+diff.retained+'. '+(diff.removed?'Внимание, проверьте удаляемые занятия. ':'')+'Сверьте полную неделю, затем подтвердите импорт.';
+    const previous=preview.lastProvenance;
+    if(previous&&Number.isFinite(Date.parse(previous.checked_at)))status.textContent+=' Последняя принятая версия '+new Date(previous.checked_at).toLocaleString('ru-RU',{timeZone:'Asia/Barnaul'})+' (время кампуса).';
    }catch(e){if([401,403].includes(e.status))throw e;status.textContent=e.code==='timetable_source_disabled'?'Автополучение не настроено. Можно вставить официальный iCal вручную.':'Не удалось получить корректное расписание. Сохраненные данные не изменены.'}
    return;
   }
@@ -521,7 +523,7 @@ document.addEventListener('submit',e=>{
    const table=String(data.get('entries')||'');
    if(!data.get('confirmed')||!table.trim()){notice('Подтвердите полноту недели.');return}
    let result;
-   try{result=await call('work/import-timetable',{group:get('group'),week:get('week'),table,confirmed:true,expectedRevision:f.dataset.revision})}
+   try{result=await call('work/import-timetable',{group:get('group'),week:get('week'),table,confirmed:true,expectedRevision:f.dataset.revision,source:f.dataset.preview?get('source'):undefined})}
    catch(e){if(e.code==='timetable_changed'){f.elements.confirmed.checked=false;notice('Расписание уже изменилось. Получите актуальный вариант заново.');return}if(e.status!==400)throw e;notice('Расписание не распознано. Проверьте формат, группу, время и полноту недели. Расписание не изменено.');return}
    modal.close();lessonCursor=null;await load();notice('Импортировано занятий '+result.active);return;
   }

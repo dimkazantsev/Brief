@@ -782,9 +782,14 @@ async function exercise(origin, provider) {
     timetableSourceExtra=extraEvent('120000','133000');
     const additive=(await owner('work/refresh-timetable',refreshRequest)).result;
     check(additive.status==='updated'&&additive.activated===1&&additive.retired===0,'Safe additive refresh');
+    check(additive.provenance.method==='synthetic'&&additive.provenance.source===previewRequest.source+'?file=1.ics'&&Number.isFinite(Date.parse(additive.provenance.checked_at)),'Source provenance');
+    const observed=(await owner('work/preview-timetable',previewRequest)).result.lastProvenance;
+    check(observed.source===additive.provenance.source&&observed.checked_at===additive.provenance.checked_at,'Persisted source provenance');
     check((await owner('work/refresh-timetable',refreshRequest)).result.status==='unchanged','Additive replay');
+    const lastGood=(await owner('work/preview-timetable',previewRequest)).result.lastProvenance;
     timetableSourceExtra='';
     check((await owner('work/refresh-timetable',refreshRequest)).result.status==='requires_review','Missing lesson cannot be retired automatically');
+    check((await owner('work/preview-timetable',previewRequest)).result.lastProvenance.checked_at===lastGood.checked_at,'Rejected update advanced provenance');
     check((await student('work/timetable',trange)).result.length===2,'Safe refresh preserves missing lesson');
     const reviewAfterAdd=(await owner('work/preview-timetable',previewRequest)).result;
     check(reviewAfterAdd.diff.removed===1,'Removal visible in preview');
@@ -813,6 +818,9 @@ async function exercise(origin, provider) {
     check(preserved.length===1&&preserved[0].location==='QA updated room','Failed extraction preserved last good week');
     console.log('PASS Rust extracted table import, rejected error page and partial parse, retained last good snapshot');
     console.log('PASS timetable import, campus timezone, group isolation, replay and replacement');
+    check((await owner('work/preview-timetable',previewRequest)).result.lastProvenance.method==='manual','Manual import provenance');
+    await owner('work/import-timetable',{...timetable,source:'https://example.invalid/'},400);
+    console.log('PASS timetable provenance, scoped source, server timestamp and last-good preservation');
 
     // Exercise a real periodic Rust process against the isolated Auth and DB.
     // Use the current campus week so the regression test is date-independent.
@@ -997,7 +1005,7 @@ async function run() {
   sql('grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;',
     'provider identity grants');
   for (const file of ['001_foundation', '002_access_control', '003_registration_management',
-    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup', '029_reviewed_timetable_revision', '030_timetable_preview_diff', '031_safe_timetable_refresh', '032_event_delivery']) {
+    '004_projects_tasks', '005_verified_access', '006_task_audit_reason', '007_task_history_candidates', '008_project_details', '009_task_filters', '010_task_submissions', '011_calendar_deadlines', '012_calendar_events', '013_event_signups', '014_announcements', '015_event_lifecycle', '016_event_participants', '017_announcement_recipients', '018_event_templates', '019_user_timezone', '020_group_timetable', '021_work_ui_context', '022_work_create_replay', '023_candidate_search', '024_event_reminders', '025_calendar_publication_replay', '026_calendar_detail', '027_calendar_export', '028_versioned_event_signup', '029_reviewed_timetable_revision', '030_timetable_preview_diff', '031_safe_timetable_refresh', '032_event_delivery', '033_timetable_provenance']) {
     sql(readFileSync('db/' + file + '.sql', 'utf8'), file);
   }
   await start('postgrest', {

@@ -179,7 +179,7 @@ pub(crate) fn start_sync(provider: &Provider) -> Option<tokio::task::JoinHandle<
                 if let Some(data) = preview_rows(&raw, &group, &week) {
                     // Existing RPC checks membership again and locks the week.
                     // It cannot create the first snapshot, retire or overlap lessons.
-                    let _ = safe_refresh(&provider, data, &token).await;
+                    let _ = safe_refresh(&provider, data, &token, &url, "synthetic").await;
                 }
             }
         }
@@ -195,7 +195,7 @@ fn digits(value: &str, max: usize) -> bool {
 
 // Accept exactly an official group page or its observed iCal export URL.
 // Construct a fresh URL; never follow a caller-provided redirect or query.
-fn export_url(source: &str) -> Option<String> {
+pub(super) fn export_url(source: &str) -> Option<String> {
     let rest = source.strip_prefix(BASE)?;
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (institute, group) = path.strip_suffix('/')?.split_once('/')?;
@@ -360,14 +360,32 @@ async fn reviewed_preview(
     data["previousCount"] = r.body["active"].clone();
     data["diff"] =
         json!({"added":count("added"),"removed":count("removed"),"retained":count("retained")});
+    let prior = provider
+        .post(
+            "/rest/v1/rpc/timetable_last_provenance",
+            json!({"o":provider.org.to_string(),"g":group,"w":week}),
+            Some(token),
+        )
+        .await;
+    if let Ok(prior) = prior {
+        if prior.ok() {
+            data["lastProvenance"] = prior.body;
+        }
+    }
     reply(200, json!({"result":data}), vec![])
 }
 
-async fn safe_refresh(provider: &Provider, data: Value, token: &str) -> Response {
+async fn safe_refresh(
+    provider: &Provider,
+    data: Value,
+    token: &str,
+    source: &str,
+    mode: &str,
+) -> Response {
     let r = match provider
         .post(
-            "/rest/v1/rpc/refresh_group_timetable_additive",
-            json!({"o":provider.org.to_string(),"g":data["group"],"w":data["week"],"entries":data["entries"]}),
+            "/rest/v1/rpc/refresh_group_timetable_tracked",
+            json!({"o":provider.org.to_string(),"g":data["group"],"w":data["week"],"entries":data["entries"],"s":source,"m":mode}),
             Some(token),
         )
         .await
@@ -456,7 +474,7 @@ pub(crate) async fn preview(
         return error(422, "timetable_source_invalid");
     };
     if refresh {
-        safe_refresh(provider, data, token).await
+        safe_refresh(provider, data, token, &url, &mode).await
     } else {
         reviewed_preview(provider, data, group, week, token).await
     }
