@@ -15,6 +15,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 mod access;
+mod neon_identity;
 mod projects;
 mod public_qa;
 mod reminder_delivery;
@@ -37,6 +38,7 @@ struct App {
     provider: Option<Provider>,
     permits: Arc<Semaphore>,
     public_qa: Option<Arc<public_qa::Site>>,
+    neon_identity: Option<neon_identity::IdentityClient>,
 }
 
 fn loopback_origin(value: &str) -> Result<Url, &'static str> {
@@ -58,7 +60,7 @@ fn loopback_origin(value: &str) -> Result<Url, &'static str> {
 fn configuration() -> Result<App, &'static str> {
     let mode = env::var("BRIEF_AUTH_MODE").unwrap_or_else(|_| "disabled".into());
     let provider = match mode.as_str() {
-        "disabled" => None,
+        "disabled" | "neon-identity-qa" => None,
         "integration" => {
             if env::var_os("VERCEL").is_some()
                 || env::var("BRIEF_SYNTHETIC_ONLY").as_deref() != Ok("true")
@@ -96,8 +98,20 @@ fn configuration() -> Result<App, &'static str> {
         }
         _ => return Err("production authentication is not enabled"),
     };
+    let neon_identity = if mode == "neon-identity-qa" {
+        if env::var_os("VERCEL").is_some()
+            || env::var("BRIEF_QA_ONLY").as_deref() != Ok("true")
+        {
+            return Err("Neon identity QA must remain loopback-only");
+        }
+        let base = env::var("BRIEF_NEON_AUTH_URL").map_err(|_| "missing Neon auth URL")?;
+        let origin = env::var("BRIEF_ORIGIN").map_err(|_| "missing QA origin")?;
+        Some(neon_identity::IdentityClient::new(&base, &origin)?)
+    } else {
+        None
+    };
     let public_qa = if env::var("BRIEF_PUBLIC_QA").as_deref() == Ok("true") {
-        if provider.is_some() {
+        if provider.is_some() || neon_identity.is_some() {
             return Err("public QA must have authentication disabled");
         }
         let dir = env::var("BRIEF_QA_ASSET_DIR").unwrap_or_else(|_| "/app/site".into());
@@ -109,6 +123,7 @@ fn configuration() -> Result<App, &'static str> {
         provider,
         permits: Arc::new(Semaphore::new(32)),
         public_qa,
+        neon_identity,
     })
 }
 
@@ -353,6 +368,12 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().clone();
     let headers = req.headers().clone();
+    if let Some(identity) = &app.neon_identity {
+        let Some(_permit) = app.permits.try_acquire().ok() else {
+            return error(429, "try_later");
+        };
+        return identity.handle(&path, &method, &headers).await;
+    }
     if let Some(site) = &app.public_qa {
         if let Some(response) = site.respond(&path, &method) {
             return response;

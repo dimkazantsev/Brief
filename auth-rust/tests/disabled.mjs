@@ -57,3 +57,25 @@ try{
   qaChild.kill();
   rmSync(assets,{recursive:true,force:true});
 }
+
+const neonEnv={PATH:process.env.PATH,BRIEF_AUTH_MODE:'neon-identity-qa',BRIEF_QA_ONLY:'true',BRIEF_ORIGIN:'https://127.0.0.1:8443',BRIEF_NEON_AUTH_URL:'https://ep-example.neonauth.c-10.eu-central-1.aws.neon.tech/brief_rust04a_qa/auth'};
+for(const extra of [{VERCEL:'1'},{BRIEF_PUBLIC_QA:'true'},{BRIEF_QA_ONLY:'false'},{BRIEF_NEON_AUTH_URL:'https://example.invalid/brief_rust04a_qa/auth'}]){
+  assert.equal(spawnSync(exe,[],{env:{...neonEnv,...extra},timeout:3000,stdio:'ignore'}).status,1);
+}
+const neonProbe=createServer();neonProbe.listen(0,'127.0.0.1');await once(neonProbe,'listening');
+const neonPort=neonProbe.address().port;await new Promise(r=>neonProbe.close(r));
+const neonBase='http://127.0.0.1:'+neonPort;
+const neonChild=spawn(exe,[],{env:{...neonEnv,PORT:String(neonPort)},stdio:'ignore'});
+try{
+  let config;
+  for(let i=0;i<60;i++){try{config=await(await fetch(neonBase+'/api/config',{signal:AbortSignal.timeout(1000)})).json();break}catch{await delay(100)}}
+  assert.equal(config.registrationEnabled,false);
+  assert.equal(config.authEngine,'neon-session-check');
+  assert.equal(config.workBackend,'not-connected');
+  assert.equal((await fetch(neonBase+'/api/auth/session')).status,401);
+  assert.equal((await fetch(neonBase+'/api/auth/session',{headers:{authorization:'Bearer forged'}})).status,401);
+  assert.equal((await fetch(neonBase+'/api/auth/session',{headers:{origin:'https://elsewhere.invalid'}})).status,403);
+  assert.equal((await fetch(neonBase+'/api/auth/signup',{method:'POST',body:'{}'})).status,503);
+  assert.equal((await fetch(neonBase+'/api/work/events',{method:'POST',body:'{}'})).status,503);
+  console.log('PASS isolated Neon session QA, forged bearer denied, signup and work transport disabled');
+}finally{neonChild.kill()}

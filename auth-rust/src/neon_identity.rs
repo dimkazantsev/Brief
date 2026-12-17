@@ -1,0 +1,224 @@
+//! Isolated first step toward the Neon provider. No database or login routes.
+//! The real provider, not a decoded browser claim, determines session validity.
+use super::{Response, email_valid, error, exact_origin, loopback_origin, reply, unavailable};
+use axum::http::{HeaderMap, Method, header};
+use reqwest::{Client, Url, redirect::Policy};
+use serde_json::{Value, json};
+use std::time::Duration;
+use uuid::Uuid;
+
+const SESSION: &str = "__Host-brief_access";
+const PROVIDER_COOKIE: &str = "__Secure-neon-auth.session_token";
+const MAX_RESPONSE: usize = 128 * 1024;
+
+#[derive(Clone)]
+pub(super) struct IdentityClient {
+    client: Client,
+    endpoint: Url,
+    origin: String,
+}
+
+fn endpoint(base: &str) -> Result<Url, &'static str> {
+    let mut url = Url::parse(base).map_err(|_| "invalid Neon auth URL")?;
+    let host = url.host_str().ok_or("missing Neon host")?;
+    if url.scheme() != "https"
+        || !host.starts_with("ep-")
+        || !host.contains(".neonauth.")
+        || !host.ends_with(".aws.neon.tech")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !matches!(url.path(), "/brief_rust04a_qa/auth" | "/brief_rust04a_qa/auth/")
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("only dedicated Neon QA auth endpoint is permitted");
+    }
+    url.set_path("/brief_rust04a_qa/auth/get-session");
+    url.set_query(Some("disableCookieCache=true"));
+    Ok(url)
+}
+
+fn cookie_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 3800
+        && value.bytes().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'~' | b'%' | b'+' | b'/' | b'=')
+        })
+}
+
+fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    let mut token = None;
+    for line in headers.get_all(header::COOKIE) {
+        for part in line.to_str().ok()?.split(';') {
+            if let Some((name, value)) = part.trim().split_once('=') {
+                if name == SESSION {
+                    if token.is_some() || !cookie_value(value) {
+                        return None;
+                    }
+                    token = Some(value);
+                }
+            }
+        }
+    }
+    token
+}
+
+fn verified_session(value: &Value) -> Option<Uuid> {
+    let user = value.get("user")?;
+    let session = value.get("session")?;
+    let id = Uuid::parse_str(user.get("id")?.as_str()?).ok()?;
+    let subject = Uuid::parse_str(session.get("userId")?.as_str()?).ok()?;
+    if id != subject
+        || !email_valid(user.get("email")?.as_str()?)
+        || user.get("emailVerified")?.as_bool() != Some(true)
+        || session.get("expiresAt")?.as_str()?.is_empty()
+    {
+        return None;
+    }
+    // Expiration and revocation are checked by the live get-session endpoint,
+    // with its cookie cache bypassed. No trust in a caller-supplied JWT or GUC.
+    Some(id)
+}
+
+impl IdentityClient {
+    pub(super) fn new(base: &str, origin: &str) -> Result<Self, &'static str> {
+        let endpoint = endpoint(base)?;
+        let origin = loopback_origin(origin)?.origin().ascii_serialization();
+        let client = Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(8))
+            .build()
+            .map_err(|_| "Neon TLS client configuration failed")?;
+        Ok(Self {
+            client,
+            endpoint,
+            origin,
+        })
+    }
+
+    async fn identity(&self, token: &str) -> Result<Option<Uuid>, ()> {
+        if !cookie_value(token) {
+            return Ok(None);
+        }
+        // Only the named opaque session cookie is forwarded. No browser
+        // Authorization, session-data cache, origin, URL or arbitrary headers.
+        let mut response = self
+            .client
+            .get(self.endpoint.clone())
+            .header(header::COOKIE, format!("{PROVIDER_COOKIE}={token}"))
+            .header(header::CACHE_CONTROL, "no-store")
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if matches!(response.status().as_u16(), 401 | 403) {
+            return Ok(None);
+        }
+        if !response.status().is_success()
+            || response
+                .content_length()
+                .is_some_and(|size| size > MAX_RESPONSE as u64)
+        {
+            return Err(());
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+            if chunk.len() > MAX_RESPONSE - data.len() {
+                return Err(());
+            }
+            data.extend_from_slice(&chunk);
+        }
+        let value: Value = serde_json::from_slice(&data).map_err(|_| ())?;
+        Ok(verified_session(&value))
+    }
+
+    pub(super) async fn handle(
+        &self,
+        path: &str,
+        method: &Method,
+        headers: &HeaderMap,
+    ) -> Response {
+        if path != "/api/auth/session" && path != "/api/config" {
+            return error(503, "neon_work_transport_disabled");
+        }
+        if method != Method::GET {
+            return error(405, "method");
+        }
+        if headers.contains_key(header::ORIGIN) && !exact_origin(headers, &self.origin) {
+            return error(403, "origin");
+        }
+        if path == "/api/config" {
+            return reply(
+                200,
+                json!({"registrationEnabled":false,"environment":"neon-identity-qa","authEngine":"neon-session-check","workBackend":"not-connected"}),
+                vec![],
+            );
+        }
+        let Some(token) = session_cookie(headers) else {
+            return error(401, "session_required");
+        };
+        match self.identity(token).await {
+            Ok(Some(id)) => reply(200, json!({"authenticated":true,"id":id.to_string()}), vec![]),
+            Ok(None) => error(401, "session_required"),
+            Err(_) => unavailable(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const BASE: &str = "https://ep-example.neonauth.c-10.eu-central-1.aws.neon.tech/brief_rust04a_qa/auth";
+    const ID: &str = "10000000-0000-0000-0000-000000000001";
+
+    #[test]
+    fn only_dedicated_https_endpoint() {
+        let url = endpoint(BASE).unwrap();
+        assert_eq!(url.path(), "/brief_rust04a_qa/auth/get-session");
+        assert_eq!(url.query(), Some("disableCookieCache=true"));
+        for bad in [
+            BASE.replace("https:", "http:"),
+            BASE.replace("brief_rust04a_qa", "brief_qa"),
+            format!("{BASE}?url=elsewhere"),
+            BASE.replace("aws.neon.tech", "aws.neon.tech.example.invalid"),
+            BASE.replace("https://", "https://user@"),
+        ] {
+            assert!(endpoint(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn only_one_safe_opaque_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            "__Host-brief_access=opaque.signature%3D; other=ignored".parse().unwrap(),
+        );
+        assert_eq!(session_cookie(&headers), Some("opaque.signature%3D"));
+        headers.append(header::COOKIE, "__Host-brief_access=other".parse().unwrap());
+        assert!(session_cookie(&headers).is_none());
+        for value in ["", "x;y", "x y", "x\r\ny", "x,other"] {
+            assert!(!cookie_value(value));
+        }
+        assert!(!cookie_value(&"x".repeat(3801)));
+    }
+
+    #[test]
+    fn only_matching_verified_session_identity() {
+        let mut body = json!({
+            "user":{"id":ID,"email":"qa@example.invalid","emailVerified":true},
+            "session":{"userId":ID,"expiresAt":"2026-12-18T00:00:00Z"}
+        });
+        assert_eq!(verified_session(&body), Uuid::parse_str(ID).ok());
+        body["user"]["emailVerified"] = json!(false);
+        assert!(verified_session(&body).is_none());
+        body["user"]["emailVerified"] = json!(true);
+        body["session"]["userId"] = json!("20000000-0000-0000-0000-000000000001");
+        assert!(verified_session(&body).is_none());
+        assert!(verified_session(&Value::Null).is_none());
+        assert!(verified_session(&json!({"sub":ID,"emailVerified":true})).is_none());
+    }
+}
