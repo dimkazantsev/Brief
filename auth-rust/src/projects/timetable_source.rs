@@ -333,15 +333,27 @@ pub(crate) fn neon_scope(body: &Value, refresh: bool) -> Option<(String, String,
     {
         return None;
     }
-    Some((export_url(field(body, "source"))?, group.to_owned(), week.to_owned()))
+    Some((
+        export_url(field(body, "source"))?,
+        group.to_owned(),
+        week.to_owned(),
+    ))
 }
 
-pub(crate) async fn neon_direct_snapshot(url: &str, group: &str, week: &str) -> Result<Value, Response> {
+pub(crate) async fn neon_direct_snapshot(
+    url: &str,
+    group: &str,
+    week: &str,
+) -> Result<Value, Response> {
     if env::var("BRIEF_TIMETABLE_SOURCE").as_deref() != Ok("direct") {
         return Err(error(503, "timetable_source_disabled"));
     }
-    let _permit = FETCH_PERMIT.try_acquire().map_err(|_| error(429, "try_later"))?;
-    let raw = load(url, "direct").await.ok_or_else(|| error(502, "timetable_source_unavailable"))?;
+    let _permit = FETCH_PERMIT
+        .try_acquire()
+        .map_err(|_| error(429, "try_later"))?;
+    let raw = load(url, "direct")
+        .await
+        .ok_or_else(|| error(502, "timetable_source_unavailable"))?;
     preview_rows(&raw, group, week).ok_or_else(|| error(422, "timetable_source_invalid"))
 }
 
@@ -349,7 +361,9 @@ pub(crate) fn neon_review(mut data: Value, result: &Value) -> Option<Value> {
     let revision = field(result, "revision");
     let counts = ["active", "added", "removed", "retained", "incoming"];
     if revision.len() != 64
-        || !revision.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !revision
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         || counts.iter().any(|key| result[*key].as_u64().is_none())
     {
         return None;
@@ -363,7 +377,8 @@ pub(crate) fn neon_review(mut data: Value, result: &Value) -> Option<Value> {
     }
     data["revision"] = json!(revision);
     data["previousCount"] = result["active"].clone();
-    data["diff"] = json!({"added":count("added"),"removed":count("removed"),"retained":count("retained")});
+    data["diff"] =
+        json!({"added":count("added"),"removed":count("removed"),"retained":count("retained")});
     data["lastProvenance"] = result["lastProvenance"].clone();
     Some(data)
 }

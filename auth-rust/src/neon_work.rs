@@ -122,8 +122,13 @@ fn query(path: &str, body: &Value, user: Uuid, session: Uuid, org: Uuid) -> Opti
 }
 
 fn source_query(user: Uuid, session: Uuid, org: Uuid, route: &str, data: &Value) -> Option<Value> {
-    if user.is_nil() || session.is_nil() || org.is_nil()
-        || !matches!(route, "authorize-source" | "review-timetable" | "refresh-source")
+    if user.is_nil()
+        || session.is_nil()
+        || org.is_nil()
+        || !matches!(
+            route,
+            "authorize-source" | "review-timetable" | "refresh-source"
+        )
     {
         return None;
     }
@@ -131,7 +136,9 @@ fn source_query(user: Uuid, session: Uuid, org: Uuid, route: &str, data: &Value)
     if payload.len() > 64 * 1024 {
         return None;
     }
-    Some(json!({"query":TIMETABLE,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}))
+    Some(
+        json!({"query":TIMETABLE,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}),
+    )
 }
 
 fn result(value: &Value) -> Option<Value> {
@@ -209,7 +216,10 @@ impl WorkClient {
         if body.get("orgId").and_then(Value::as_str) != Some(self.org.to_string().as_str()) {
             return error(403, "organization_scope");
         }
-        if matches!(path, "/api/work/preview-timetable" | "/api/work/refresh-timetable") {
+        if matches!(
+            path,
+            "/api/work/preview-timetable" | "/api/work/refresh-timetable"
+        ) {
             return self.source(path, body, user, session).await;
         }
         let Some(query) = query(path, body, user, session, self.org) else {
@@ -274,7 +284,8 @@ impl WorkClient {
             return error(400, "invalid_payload");
         };
         let scope = json!({"g":group,"w":week});
-        let Some(permission) = source_query(user, session, self.org, "authorize-source", &scope) else {
+        let Some(permission) = source_query(user, session, self.org, "authorize-source", &scope)
+        else {
             return error(400, "invalid_payload");
         };
         match self.execute(path, &permission).await {
@@ -287,7 +298,11 @@ impl WorkClient {
             Err(response) => return response,
         };
         let payload = json!({"g":group,"w":week,"entries":data["entries"],"s":url});
-        let operation = if refresh { "refresh-source" } else { "review-timetable" };
+        let operation = if refresh {
+            "refresh-source"
+        } else {
+            "review-timetable"
+        };
         let Some(q) = source_query(user, session, self.org, operation, &payload) else {
             return error(400, "invalid_payload");
         };
@@ -310,7 +325,6 @@ impl WorkClient {
             Some(data) => reply(200, json!({"result":data}), vec![]),
             None => unavailable(),
         }
-
     }
 }
 
