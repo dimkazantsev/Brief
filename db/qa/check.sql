@@ -111,6 +111,8 @@ end $$;
 
 \ir 038_neon_extra_test.sql
 
-\ir 037_neon_runtime_test.sql
-
 \ir 039_neon_timetable_test.sql
+
+\ir 040_neon_source_test.sql
+
+\ir 037_neon_runtime_test.sql

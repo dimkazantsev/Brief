@@ -81,7 +81,7 @@ fn route(path: &str) -> Option<(&str, &'static str)> {
         | "acknowledge-reminder"
         | "get-timezone"
         | "set-timezone" => Some((route, EXTRA)),
-        "import-timetable" => Some((route, TIMETABLE)),
+        "import-timetable" | "preview-timetable" | "refresh-timetable" => Some((route, TIMETABLE)),
         _ => None,
     }
 }
@@ -119,6 +119,19 @@ fn query(path: &str, body: &Value, user: Uuid, session: Uuid, org: Uuid) -> Opti
             json!({"query":READ,"params":[user.to_string(),session.to_string(),org.to_string(),route,data["window_start"],data["window_end"],data["after_id"],data["page_size"].as_u64()?.to_string()]}),
         )
     }
+}
+
+fn source_query(user: Uuid, session: Uuid, org: Uuid, route: &str, data: &Value) -> Option<Value> {
+    if user.is_nil() || session.is_nil() || org.is_nil()
+        || !matches!(route, "authorize-source" | "review-timetable" | "refresh-source")
+    {
+        return None;
+    }
+    let payload = serde_json::to_string(data).ok()?;
+    if payload.len() > 64 * 1024 {
+        return None;
+    }
+    Some(json!({"query":TIMETABLE,"params":[user.to_string(),session.to_string(),org.to_string(),route,payload]}))
 }
 
 fn result(value: &Value) -> Option<Value> {
@@ -196,9 +209,25 @@ impl WorkClient {
         if body.get("orgId").and_then(Value::as_str) != Some(self.org.to_string().as_str()) {
             return error(403, "organization_scope");
         }
+        if matches!(path, "/api/work/preview-timetable" | "/api/work/refresh-timetable") {
+            return self.source(path, body, user, session).await;
+        }
         let Some(query) = query(path, body, user, session, self.org) else {
             return error(400, "invalid_payload");
         };
+        match self.execute(path, &query).await {
+            Ok(data) if path == "/api/work/export-event" => {
+                match projects::calendar_export(&data) {
+                    Some(export) => reply(200, json!({"result":export}), vec![]),
+                    None => unavailable(),
+                }
+            }
+            Ok(data) => reply(200, json!({"result":data}), vec![]),
+            Err(response) => response,
+        }
+    }
+
+    async fn execute(&self, path: &str, query: &Value) -> Result<Value, Response> {
         let mut response = match self
             .client
             .post(self.endpoint.clone())
@@ -210,14 +239,14 @@ impl WorkClient {
             .await
         {
             Ok(response) => response,
-            Err(_) => return unavailable(),
+            Err(_) => return Err(unavailable()),
         };
         let status = response.status().as_u16();
         if response
             .content_length()
             .is_some_and(|n| n > MAX_RESPONSE as u64)
         {
-            return unavailable();
+            return Err(unavailable());
         }
         let mut bytes = Vec::new();
         loop {
@@ -226,25 +255,62 @@ impl WorkClient {
                     bytes.extend_from_slice(&chunk);
                 }
                 Ok(None) => break,
-                _ => return unavailable(),
+                _ => return Err(unavailable()),
             }
         }
         let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-            return unavailable();
+            return Err(unavailable());
         };
         if !(200..300).contains(&status) {
-            return denied(path, status, value["code"].as_str().unwrap_or(""));
+            return Err(denied(path, status, value["code"].as_str().unwrap_or("")));
         }
-        match result(&value) {
-            Some(data) if path == "/api/work/export-event" => {
-                match projects::calendar_export(&data) {
-                    Some(export) => reply(200, json!({"result":export}), vec![]),
-                    None => unavailable(),
-                }
+        result(&value).ok_or_else(unavailable)
+    }
+
+    async fn source(&self, path: &str, body: &Value, user: Uuid, session: Uuid) -> Response {
+        use projects::timetable_source as source;
+        let refresh = path == "/api/work/refresh-timetable";
+        let Some((url, group, week)) = source::neon_scope(body, refresh) else {
+            return error(400, "invalid_payload");
+        };
+        let scope = json!({"g":group,"w":week});
+        let Some(permission) = source_query(user, session, self.org, "authorize-source", &scope) else {
+            return error(400, "invalid_payload");
+        };
+        match self.execute(path, &permission).await {
+            Ok(Value::Bool(true)) => {}
+            Ok(_) => return error(403, "operation_denied"),
+            Err(response) => return response,
+        }
+        let data = match source::neon_direct_snapshot(&url, &group, &week).await {
+            Ok(data) => data,
+            Err(response) => return response,
+        };
+        let payload = json!({"g":group,"w":week,"entries":data["entries"],"s":url});
+        let operation = if refresh { "refresh-source" } else { "review-timetable" };
+        let Some(q) = source_query(user, session, self.org, operation, &payload) else {
+            return error(400, "invalid_payload");
+        };
+        let result = match self.execute(path, &q).await {
+            Ok(result) => result,
+            Err(response) => return response,
+        };
+        if refresh {
+            if !matches!(
+                result["status"].as_str(),
+                Some("requires_review" | "unchanged" | "updated")
+            ) || result["retired"].as_u64() != Some(0)
+                || result["activated"].as_u64().is_none()
+            {
+                return unavailable();
             }
+            return reply(200, json!({"result":result}), vec![]);
+        }
+        match source::neon_review(data, &result) {
             Some(data) => reply(200, json!({"result":data}), vec![]),
             None => unavailable(),
         }
+
     }
 }
 
@@ -330,7 +396,7 @@ mod tests {
             assert!(payload.get("sessionId").is_none());
         }
         assert!(query("/api/work/set-timezone", &body, u, s, o).is_none());
-        assert!(!supported("/api/work/preview-timetable"));
+        assert!(supported("/api/work/preview-timetable"));
     }
 
     #[test]

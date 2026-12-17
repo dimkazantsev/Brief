@@ -319,6 +319,55 @@ fn preview_rows(raw: &str, group: &str, week: &str) -> Option<Value> {
     Some(json!({"entries":entries,"group":group,"week":week}))
 }
 
+// Neon QA accepts only the direct public source, with no paid provider calls.
+pub(crate) fn neon_scope(body: &Value, refresh: bool) -> Option<(String, String, String)> {
+    if refresh && body.get("confirmed") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let group = field(body, "group").trim();
+    let week = field(body, "week");
+    if group.is_empty()
+        || group.chars().count() > 80
+        || group.chars().any(char::is_control)
+        || week_ordinal(week).is_none()
+    {
+        return None;
+    }
+    Some((export_url(field(body, "source"))?, group.to_owned(), week.to_owned()))
+}
+
+pub(crate) async fn neon_direct_snapshot(url: &str, group: &str, week: &str) -> Result<Value, Response> {
+    if env::var("BRIEF_TIMETABLE_SOURCE").as_deref() != Ok("direct") {
+        return Err(error(503, "timetable_source_disabled"));
+    }
+    let _permit = FETCH_PERMIT.try_acquire().map_err(|_| error(429, "try_later"))?;
+    let raw = load(url, "direct").await.ok_or_else(|| error(502, "timetable_source_unavailable"))?;
+    preview_rows(&raw, group, week).ok_or_else(|| error(422, "timetable_source_invalid"))
+}
+
+pub(crate) fn neon_review(mut data: Value, result: &Value) -> Option<Value> {
+    let revision = field(result, "revision");
+    let counts = ["active", "added", "removed", "retained", "incoming"];
+    if revision.len() != 64
+        || !revision.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || counts.iter().any(|key| result[*key].as_u64().is_none())
+    {
+        return None;
+    }
+    let count = |key: &str| result[key].as_u64().unwrap_or_default();
+    if count("added").checked_add(count("retained")) != Some(count("incoming"))
+        || count("removed").checked_add(count("retained")) != Some(count("active"))
+        || data["entries"].as_array().map(|rows| rows.len() as u64) != Some(count("incoming"))
+    {
+        return None;
+    }
+    data["revision"] = json!(revision);
+    data["previousCount"] = result["active"].clone();
+    data["diff"] = json!({"added":count("added"),"removed":count("removed"),"retained":count("retained")});
+    data["lastProvenance"] = result["lastProvenance"].clone();
+    Some(data)
+}
+
 async fn reviewed_preview(
     provider: &Provider,
     mut data: Value,
@@ -483,6 +532,22 @@ pub(crate) async fn preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neon_source_scope_and_review_contract() {
+        let mut body = json!({"group":"QA","week":"2026-12-14","source":format!("{BASE}7/1/")});
+        assert!(neon_scope(&body, false).is_some());
+        assert!(neon_scope(&body, true).is_none());
+        body["confirmed"] = json!(true);
+        assert!(neon_scope(&body, true).is_some());
+        body["source"] = json!("https://example.invalid/");
+        assert!(neon_scope(&body, false).is_none());
+        let data = json!({"entries":[{"day":1}]});
+        let mut diff = json!({"revision":"a".repeat(64),"active":0,"added":1,"removed":0,"retained":0,"incoming":1});
+        assert!(neon_review(data.clone(), &diff).is_some());
+        diff["removed"] = json!(1);
+        assert!(neon_review(data, &diff).is_none());
+    }
 
     #[test]
     fn scheduled_cache_is_scoped_and_expires() {

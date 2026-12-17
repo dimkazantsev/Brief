@@ -16,6 +16,7 @@ grant usage on schema brief to brief_rust04a_runtime;
 grant execute on function brief.neon_work_read(uuid,uuid,uuid,text,timestamptz,timestamptz,uuid,integer) to brief_rust04a_runtime;
 grant execute on function brief.neon_work_write(uuid,uuid,uuid,text,jsonb) to brief_rust04a_runtime;
 grant execute on function brief.neon_work_extra(uuid,uuid,uuid,text,jsonb) to brief_rust04a_runtime;
+grant execute on function brief.neon_timetable(uuid,uuid,uuid,text,jsonb) to brief_rust04a_runtime;
 
 do $test$
 declare
@@ -37,7 +38,7 @@ begin
     raise exception 'runtime role isolation failure';
   end if;
   if (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-      where n.nspname='brief' and has_function_privilege(runtime,p.oid,'EXECUTE'))<>3
+      where n.nspname='brief' and has_function_privilege(runtime,p.oid,'EXECUTE'))<>4
      or has_function_privilege(runtime,'brief.neon_project_identity(uuid)','EXECUTE') then
     raise exception 'unexpected runtime function privilege';
   end if;
@@ -75,6 +76,8 @@ begin
   if jsonb_array_length(result)<>1 or result->0->>'id' is distinct from e::text then
     raise exception 'runtime detail read failed';
   end if;
+  result:=brief.neon_timetable(teacher,ts,o,'authorize-source','{"g":"QA","w":"2026-12-14"}');
+  if result is distinct from 'true'::jsonb then raise exception 'runtime timetable authorization failed'; end if;
   begin
     perform brief.neon_project_identity(u);
     raise exception 'direct identity projection accepted';
