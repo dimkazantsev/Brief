@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlunsplit
 
 root = Path(__file__).resolve().parents[2]
 bin_path = Path(os.environ.get("BRIEF_RUST_AUTH_BIN", root / "auth-rust/target/debug/brief-auth"))
@@ -26,11 +27,14 @@ with tempfile.TemporaryDirectory(prefix="brief-hosted-fixture-") as work:
         port = sock.getsockname()[1]
     key = secrets.token_hex(32)
     auth = "Basic " + base64.b64encode(f"qa:{key}".encode()).decode()
+    # Build a non-routable test fixture at runtime; no credential is checked in.
+    fake_dsn = urlunsplit(("postgresql", f"brief_rust04a_runtime:{secrets.token_hex(16)}@{fake_db_host}",
+                          "/brief_rust04a_qa", "sslmode=require", ""))
     env = {**os.environ, "PORT": str(port), "BRIEF_AUTH_MODE": "neon-hosted-qa",
            "BRIEF_QA_ONLY": "true", "BRIEF_SYNTHETIC_ONLY": "true", "BRIEF_PUBLIC_QA": "false",
            "BRIEF_ORIGIN": origin, "BRIEF_HOSTED_QA_KEY": key, "BRIEF_QA_ASSET_DIR": work,
            "BRIEF_NEON_AUTH_URL": f"https://{fake_auth_host}/brief_rust04a_qa/auth",
-           "BRIEF_NEON_RUNTIME_DSN": f"postgresql://brief_rust04a_runtime:test-only@{fake_db_host}/brief_rust04a_qa?sslmode=require",
+           "BRIEF_NEON_RUNTIME_DSN": fake_dsn,
            "BRIEF_ORG_ID": "10000000-0000-0000-0000-000000000001"}
     env.pop("VERCEL", None)
     for k, v in (("BRIEF_HOSTED_QA_KEY", ""), ("BRIEF_SYNTHETIC_ONLY", "false"),
