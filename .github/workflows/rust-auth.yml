@@ -24,6 +24,8 @@ jobs:
           cargo +1.85.1 build --locked
       - name: Disabled service refuses real data and production mode
         run: node auth-rust/tests/disabled.mjs
+      - name: Hosted QA refuses unauthenticated or wrong-host requests
+        run: python3 auth-rust/tests/hosted_qa.py
       - name: Prepare temporary Chrome profiles
         run: |
           chromedriver --version

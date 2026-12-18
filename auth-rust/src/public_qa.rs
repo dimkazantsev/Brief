@@ -17,14 +17,31 @@ const ASSETS: [(&str, &str); 7] = [
     ("brief_core.wasm", "application/wasm"),
 ];
 
+const HOSTED_ASSETS: [(&str, &str); 3] = [
+    ("work.html", "text/html; charset=utf-8"),
+    ("work-live.mjs", "text/javascript; charset=utf-8"),
+    ("calendar-zone.mjs", "text/javascript; charset=utf-8"),
+];
+
 pub(crate) struct Site {
     assets: HashMap<&'static str, (Bytes, &'static str)>,
 }
 
 impl Site {
     pub(crate) fn load(dir: &Path) -> Result<Self, &'static str> {
+        Self::load_assets(dir, ASSETS.into_iter())
+    }
+
+    pub(crate) fn load_hosted(dir: &Path) -> Result<Self, &'static str> {
+        Self::load_assets(dir, ASSETS.into_iter().chain(HOSTED_ASSETS))
+    }
+
+    fn load_assets(
+        dir: &Path,
+        items: impl Iterator<Item = (&'static str, &'static str)>,
+    ) -> Result<Self, &'static str> {
         let mut assets = HashMap::new();
-        for (name, mime) in ASSETS {
+        for (name, mime) in items {
             let data = std::fs::read(dir.join(name)).map_err(|_| "QA asset missing")?;
             if data.is_empty() || data.len() > 2 * 1024 * 1024 {
                 return Err("invalid QA asset size");
@@ -32,6 +49,32 @@ impl Site {
             assets.insert(name, (Bytes::from(data), mime));
         }
         Ok(Self { assets })
+    }
+
+    pub(crate) fn respond_hosted(&self, path: &str, method: &Method) -> Response {
+        let path = match path {
+            "/workspace/" => "/work.html".to_owned(),
+            path if path.starts_with("/workspace/") => {
+                format!("/{}", path.strip_prefix("/workspace/").unwrap_or(""))
+            }
+            path => path.to_owned(),
+        };
+        // The connected QA is deliberately not the public/demo shell.
+        if !matches!(
+            path.as_str(),
+            "/work.html"
+                | "/style.css"
+                | "/bootstrap.mjs"
+                | "/shell.mjs"
+                | "/work-live.mjs"
+                | "/calendar-zone.mjs"
+                | "/rust-core.mjs"
+                | "/brief_core.wasm"
+        ) {
+            return crate::error(404, "not_found");
+        }
+        self.respond(&path, method)
+            .unwrap_or_else(|| crate::error(404, "not_found"))
     }
 
     pub(crate) fn respond(&self, path: &str, method: &Method) -> Option<Response> {
