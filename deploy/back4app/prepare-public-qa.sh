@@ -18,6 +18,7 @@ sources=(
     auth-rust/Cargo.toml
     auth-rust/Cargo.lock
     auth-rust/src/main.rs
+    auth-rust/src/lib.rs
     auth-rust/src/access.rs
     auth-rust/src/projects.rs
     auth-rust/src/neon_identity.rs

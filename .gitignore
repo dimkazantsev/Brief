@@ -20,3 +20,5 @@ GATES.md
 __pycache__/
 test-results/
 .taste-skill/
+
+/target/
