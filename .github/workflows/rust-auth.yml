@@ -26,6 +26,21 @@ jobs:
         run: node auth-rust/tests/disabled.mjs
       - name: Hosted QA refuses unauthenticated or wrong-host requests
         run: python3 auth-rust/tests/hosted_qa.py
+      - name: Public and private Back4app bundles remain separate
+        run: |
+          d="$(mktemp -d)"
+          trap 'rm -rf -- "$d"' EXIT
+          bash deploy/back4app/prepare-public-qa.sh HEAD "$d/public"
+          bash deploy/back4app/prepare-public-qa.sh --hosted HEAD "$d/hosted"
+          cmp "$d/public/Dockerfile" deploy/back4app/Dockerfile
+          cmp "$d/hosted/Dockerfile" deploy/back4app/Dockerfile.hosted-qa
+          grep -q 'BRIEF_AUTH_MODE=disabled BRIEF_PUBLIC_QA=true' "$d/public/Dockerfile"
+          grep -q 'BRIEF_AUTH_MODE=neon-hosted-qa BRIEF_PUBLIC_QA=false' "$d/hosted/Dockerfile"
+          test -f "$d/public/auth-rust/src/hosted_qa.rs"
+          for name in work.html work-live.mjs calendar-zone.mjs; do
+            test ! -e "$d/public/unified/site/$name"
+            cmp "$d/hosted/unified/site/$name" "unified/site/$name"
+          done
       - name: Prepare temporary Chrome profiles
         run: |
           chromedriver --version
