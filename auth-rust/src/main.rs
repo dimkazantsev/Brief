@@ -15,6 +15,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 mod access;
+mod hosted_qa;
 mod neon_identity;
 mod neon_work;
 mod projects;
@@ -39,6 +40,7 @@ struct App {
     provider: Option<Provider>,
     permits: Arc<Semaphore>,
     public_qa: Option<Arc<public_qa::Site>>,
+    hosted_qa: Option<Arc<hosted_qa::Gate>>,
     neon_identity: Option<neon_identity::IdentityClient>,
 }
 
@@ -61,7 +63,7 @@ fn loopback_origin(value: &str) -> Result<Url, &'static str> {
 fn configuration() -> Result<App, &'static str> {
     let mode = env::var("BRIEF_AUTH_MODE").unwrap_or_else(|_| "disabled".into());
     let provider = match mode.as_str() {
-        "disabled" | "neon-identity-qa" => None,
+        "disabled" | "neon-identity-qa" | "neon-hosted-qa" => None,
         "integration" => {
             if env::var_os("VERCEL").is_some()
                 || env::var("BRIEF_SYNTHETIC_ONLY").as_deref() != Ok("true")
@@ -99,13 +101,37 @@ fn configuration() -> Result<App, &'static str> {
         }
         _ => return Err("production authentication is not enabled"),
     };
-    let neon_identity = if mode == "neon-identity-qa" {
+    let hosted_qa = if mode == "neon-hosted-qa" {
+        if env::var_os("VERCEL").is_some()
+            || env::var("BRIEF_QA_ONLY").as_deref() != Ok("true")
+            || env::var("BRIEF_SYNTHETIC_ONLY").as_deref() != Ok("true")
+            || env::var("BRIEF_PUBLIC_QA").as_deref() == Ok("true")
+            || env::var_os("BRIEF_NEON_RUNTIME_DSN").is_none()
+        {
+            return Err("hosted QA requires its isolated synthetic settings");
+        }
+        let origin = env::var("BRIEF_ORIGIN").map_err(|_| "missing hosted QA origin")?;
+        let key = env::var("BRIEF_HOSTED_QA_KEY").map_err(|_| "missing hosted QA access key")?;
+        let dir = env::var("BRIEF_QA_ASSET_DIR").unwrap_or_else(|_| "/app/site".into());
+        Some(Arc::new(hosted_qa::Gate::load(
+            &origin,
+            &key,
+            std::path::Path::new(&dir),
+        )?))
+    } else {
+        None
+    };
+    let neon_identity = if mode == "neon-identity-qa" || hosted_qa.is_some() {
         if env::var_os("VERCEL").is_some() || env::var("BRIEF_QA_ONLY").as_deref() != Ok("true") {
             return Err("Neon identity QA must remain loopback-only");
         }
         let base = env::var("BRIEF_NEON_AUTH_URL").map_err(|_| "missing Neon auth URL")?;
         let origin = env::var("BRIEF_ORIGIN").map_err(|_| "missing QA origin")?;
-        let mut identity = neon_identity::IdentityClient::new(&base, &origin)?;
+        let mut identity = if hosted_qa.is_some() {
+            neon_identity::IdentityClient::new_hosted(&base, &origin)?
+        } else {
+            neon_identity::IdentityClient::new(&base, &origin)?
+        };
         if let Some(dsn) = env::var_os("BRIEF_NEON_RUNTIME_DSN") {
             let dsn = dsn.into_string().map_err(|_| "invalid Neon runtime DSN")?;
             let org = env::var("BRIEF_ORG_ID").map_err(|_| "missing QA organization")?;
@@ -128,6 +154,7 @@ fn configuration() -> Result<App, &'static str> {
         provider,
         permits: Arc::new(Semaphore::new(32)),
         public_qa,
+        hosted_qa,
         neon_identity,
     })
 }
@@ -373,6 +400,11 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().clone();
     let headers = req.headers().clone();
+    if let Some(gate) = &app.hosted_qa {
+        if let Some(response) = gate.before(&path, &method, &headers) {
+            return response;
+        }
+    }
     if let Some(identity) = &app.neon_identity {
         let Some(_permit) = app.permits.try_acquire().ok() else {
             return error(429, "try_later");
@@ -651,8 +683,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = env::var("PORT")
         .unwrap_or_else(|_| "8081".into())
         .parse::<u16>()?;
-    // Only the explicitly disabled, asset-only QA mode binds outside loopback.
-    let host = if app.public_qa.is_some() {
+    // Only explicit QA demo and guarded synthetic HTTPS preview modes bind externally.
+    let host = if app.public_qa.is_some() || app.hosted_qa.is_some() {
         [0, 0, 0, 0]
     } else {
         [127, 0, 0, 1]

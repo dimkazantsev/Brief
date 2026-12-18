@@ -22,6 +22,7 @@ pub(super) struct IdentityClient {
     client: Client,
     endpoint: Url,
     origin: String,
+    hosted: bool,
     work: Option<neon_work::WorkClient>,
 }
 
@@ -113,8 +114,19 @@ fn verified_session(value: &Value) -> Option<(Uuid, Uuid)> {
 
 impl IdentityClient {
     pub(super) fn new(base: &str, origin: &str) -> Result<Self, &'static str> {
-        let endpoint = endpoint(base)?;
         let origin = loopback_origin(origin)?.origin().ascii_serialization();
+        Self::with_origin(base, origin, false)
+    }
+
+    pub(super) fn new_hosted(base: &str, origin: &str) -> Result<Self, &'static str> {
+        let origin = super::hosted_qa::exact_https_origin(origin)?
+            .origin()
+            .ascii_serialization();
+        Self::with_origin(base, origin, true)
+    }
+
+    fn with_origin(base: &str, origin: String, hosted: bool) -> Result<Self, &'static str> {
+        let endpoint = endpoint(base)?;
         let client = Client::builder()
             .https_only(true)
             .no_proxy()
@@ -127,6 +139,7 @@ impl IdentityClient {
             client,
             endpoint,
             origin,
+            hosted,
             work: None,
         })
     }
@@ -315,6 +328,9 @@ impl IdentityClient {
         }
         if path == "/api/config" {
             let mut config = json!({"registrationEnabled":false,"environment":"neon-identity-qa","authEngine":"neon-session-check","workBackend":"not-connected"});
+            if self.hosted {
+                config["hostedQaOrigin"] = json!(self.origin);
+            }
             if let Some(work) = &self.work {
                 config["workBackend"] = json!("neon-qa-configured");
                 config["organizationId"] = json!(work.org().to_string());

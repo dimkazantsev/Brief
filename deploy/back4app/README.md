@@ -7,10 +7,10 @@ This deploys the existing Rust HTTP server and Rust-generated browser WASM, with
 From a clean checkout of the task branch, select an already verified code commit and use a new directory outside the repository:
 
 ```bash
-bash deploy/back4app/prepare-public-qa.sh c88ab476b2961dbe16d2e91ba72a3f84786088d0 /tmp/brief-public-qa
+bash deploy/back4app/prepare-public-qa.sh HEAD /tmp/brief-public-qa
 ```
 
-The script takes a Git commit and exports only 20 allowlisted source files, including locked Rust manifests. It copies the independently versioned Dockerfile from this checkout. It rejects an existing output path. Review the bundle, then run the official Back4app upload command for the existing QA app in the output directory and deploy the returned upload and manifest. Do not copy .env files, credentials, data dumps, or test users. Do not change plans or create another app.
+The script exports allowlisted files, including locked Rust manifests and the Dockerfile, from the same Git commit. Use a commit that includes the current packaging files. It rejects an existing output path. Review the bundle, then run the official Back4app upload command for the existing QA app in the output directory and deploy the returned upload and manifest. Do not copy .env files, credentials, data dumps, or test users. Do not change plans or create another app.
 
 The container builds Rust on 1.85.1, compiles WASM, and runs unprivileged with the platform PORT. Public QA has no live auth or database access. Do not supply provider or runtime credentials to this image.
 

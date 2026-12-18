@@ -592,9 +592,11 @@ root.addEventListener('submit',async e=>{
 try {
  const config=await request('config');
  // This build has no production mode. No query parameter enables it.
- if(location.hostname!=='127.0.0.1'||location.protocol!=='https:')throw Error('Not a loopback integration environment');
+ const loopbackQa=location.protocol==='https:'&&location.hostname==='127.0.0.1';
+ const hostedQa=location.protocol==='https:'&&typeof config.hostedQaOrigin==='string'&&config.hostedQaOrigin===location.origin;
+ if(!loopbackQa&&!hostedQa)throw Error('Not an allowed integration environment');
  neonCalendarOnly=config.environment==='neon-identity-qa'&&config.registrationEnabled===false&&config.authEngine==='neon-session-check'&&config.workBackend==='neon-qa-configured';
- if(!neonCalendarOnly&&(config.environment!=='synthetic-loopback'||config.registrationEnabled!==true))throw Error('Not a synthetic integration environment');
+ if(!neonCalendarOnly&&(!loopbackQa||config.environment!=='synthetic-loopback'||config.registrationEnabled!==true))throw Error('Not a synthetic integration environment');
  orgId=config.organizationId;
  if(neonCalendarOnly){
   available.delete('projects');available.delete('tasks');
