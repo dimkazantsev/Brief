@@ -1,0 +1,26 @@
+# RUST 04A: isolated synthetic QA only. No databases, workers, or paid services.
+services:
+  - type: web
+    name: brief-rust04a-private-qa
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: codex/brief-04a-render-qa
+    autoDeployTrigger: "off"
+    dockerfilePath: ./deploy/back4app/Dockerfile.hosted-qa
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: BRIEF_ORIGIN
+        fromService:
+          type: web
+          name: brief-rust04a-private-qa
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: BRIEF_HOSTED_QA_KEY
+        sync: false
+      - key: BRIEF_NEON_AUTH_URL
+        sync: false
+      - key: BRIEF_NEON_RUNTIME_DSN
+        sync: false
+      - key: BRIEF_ORG_ID
+        sync: false
